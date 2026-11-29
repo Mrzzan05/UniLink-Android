@@ -2,6 +2,8 @@ package ir.unilink.android.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,27 +74,60 @@ fun KeepaliveChart(history: List<Boolean>, modifier: Modifier = Modifier) {
     }
 }
 
-/** Two small cards: keepalive health with a chart, and a big count. */
+/** Running totals of OK or failed results, drawn as a filled line along the bottom of a tile. */
 @Composable
-fun StatCards(okCount: Int, failedCount: Int, history: List<Boolean>, okLabel: String, failedLabel: String, chartLabel: String, modifier: Modifier = Modifier) {
+fun AreaSpark(history: List<Boolean>, ok: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val series = remember(history, ok) {
+        var n = 0f
+        history.map { if (it == ok) n++; n }
+    }
+    Canvas(modifier) {
+        val h = size.height
+        val base = h - 2.dp.toPx()
+        val top = 4.dp.toPx()
+        val line = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+        val peak = (series.maxOrNull() ?: 0f).coerceAtLeast(1f)
+        val pts = if (series.size < 2) listOf(Offset(0f, base), Offset(size.width, base)) else series.mapIndexed { i, v ->
+            Offset(size.width * i / (series.size - 1), base - (base - top) * (v / peak))
+        }
+        val area = androidx.compose.ui.graphics.Path().apply {
+            moveTo(pts.first().x, base)
+            pts.forEach { lineTo(it.x, it.y) }
+            lineTo(pts.last().x, base)
+            close()
+        }
+        drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), Color.Transparent)))
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(pts.first().x, pts.first().y)
+            pts.drop(1).forEach { lineTo(it.x, it.y) }
+        }
+        drawPath(path, color, style = line)
+    }
+}
+
+/** Two tiles in the style of a speedometer: label, big number, and a growing line underneath. */
+@Composable
+fun StatCards(okCount: Int, failedCount: Int, history: List<Boolean>, okLabel: String, failedLabel: String, modifier: Modifier = Modifier) {
+    val green = StatusGreen
+    val red = StatusRed
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassSurface(Modifier.weight(1f)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(okLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                Text(okCount.toString(), color = StatusGreen, fontSize = 26.sp)
+            Box(Modifier.fillMaxWidth().height(116.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(okLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text(okCount.toString(), color = green, fontSize = 30.sp)
+                }
+                AreaSpark(history, true, green, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp))
             }
         }
         GlassSurface(Modifier.weight(1f)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(failedLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                Text(failedCount.toString(), color = if (failedCount > 0) StatusRed else MaterialTheme.colorScheme.onSurface, fontSize = 26.sp)
+            Box(Modifier.fillMaxWidth().height(116.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(failedLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text(failedCount.toString(), color = if (failedCount > 0) red else MaterialTheme.colorScheme.onSurface, fontSize = 30.sp)
+                }
+                AreaSpark(history, false, red, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp))
             }
-        }
-    }
-    GlassSurface(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(chartLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            KeepaliveChart(history)
         }
     }
 }

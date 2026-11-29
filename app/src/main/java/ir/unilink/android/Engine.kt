@@ -245,6 +245,12 @@ class Engine(private val ctx: Context, private val store: Store) {
                 _usageBusy.update { it + targets.map { a -> a.id } }
                 for (acc in targets) {
                     val fresh = store.data.value.groups.firstOrNull { it.id == groupId } ?: break
+                    // Several screens can ask at once; if this account was just fetched, reuse that result.
+                    val justFetched = fresh.accounts.firstOrNull { it.id == acc.id }?.usage?.fetchedAt ?: 0L
+                    if (System.currentTimeMillis() - justFetched < 20_000L) {
+                        _usageBusy.update { it - acc.id }
+                        continue
+                    }
                     val client = UsageClient(tracker?.network, fresh.pins[fresh.usageUrl])
                     when (val r = client.fetch(fresh.usageUrl, acc.username, acc.password)) {
                         is UsageResult.Ok -> {
