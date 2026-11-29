@@ -75,6 +75,11 @@ class Engine(private val ctx: Context, private val store: Store) {
     private val _stats = MutableStateFlow(KeepaliveStats())
     val stats: StateFlow<KeepaliveStats> = _stats.asStateFlow()
 
+    /** Result of the last keepalives (true = ok), oldest first; drawn as a small chart on the Connection tab. */
+    private val _history = MutableStateFlow<List<Boolean>>(emptyList())
+    val history: StateFlow<List<Boolean>> = _history.asStateFlow()
+    private fun recordResult(ok: Boolean) { _history.update { (it + ok).takeLast(30) } }
+
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val logLines: StateFlow<List<String>> = _log.asStateFlow()
 
@@ -137,6 +142,7 @@ class Engine(private val ctx: Context, private val store: Store) {
         tracker = t
         paused = false
         _stats.value = KeepaliveStats()
+        _history.value = emptyList()
         t.start()
         job = scope.launch { loop(t) }
         log("Service started")
@@ -610,6 +616,7 @@ class Engine(private val ctx: Context, private val store: Store) {
         when (r) {
             is PortalResult.Success -> {
                 _stats.update { it.copy(ok = it.ok + 1) }
+                recordResult(true)
                 failures = 0
                 lastKeepalive = now
                 nextKeepalive = now + intervalMs(g)
@@ -640,6 +647,7 @@ class Engine(private val ctx: Context, private val store: Store) {
             }
             is PortalResult.Failure -> {
                 _stats.update { it.copy(failed = it.failed + 1) }
+                recordResult(false)
                 failures++
                 val wait = minOf(backoffSeconds(failures) * 1000L, intervalMs(g))
                 nextKeepalive = now + wait

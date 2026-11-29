@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -79,6 +80,8 @@ import ir.unilink.android.UniLinkApp
 fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
     val st by app.engine.status.collectAsState()
     val stats by app.engine.stats.collectAsState()
+    val history by app.engine.history.collectAsState()
+    val uptime = rememberUptime(st.phase == Phase.Connected)
     val ctx = LocalContext.current
     val appData by app.store.data.collectAsState()
     val usageBusy by app.engine.usageBusy.collectAsState()
@@ -116,6 +119,20 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
             pulsing = st.phase == Phase.Connecting || st.phase == Phase.WaitingRetry,
             title = st.title,
             detail = st.detail,
+            uptime = uptime,
+            tappable = st.phase != Phase.Connected && st.phase != Phase.Connecting,
+            onTap = {
+                KeepAliveService.start(ctx)
+                app.engine.connectNow()
+                if (!wifiRadioOn(ctx)) openWifiPanel(ctx)
+            },
+        )
+
+        StatCards(
+            okCount = stats.ok, failedCount = stats.failed, history = history,
+            okLabel = stringResource(R.string.stat_ok), failedLabel = stringResource(R.string.stat_failed),
+            chartLabel = stringResource(R.string.stat_chart),
+            modifier = Modifier.staggerIn(2),
         )
 
         Panel(Modifier.staggerIn(2)) {
@@ -260,7 +277,11 @@ private fun StatusHero(
     pulsing: Boolean,
     title: String,
     detail: String,
+    uptime: String?,
+    tappable: Boolean,
+    onTap: () -> Unit,
 ) {
+    val tapSrc = remember { MutableInteractionSource() }
     val transition = rememberInfiniteTransition(label = "pulse")
     val pulse by transition.animateFloat(
         initialValue = 0.55f,
@@ -309,6 +330,8 @@ private fun StatusHero(
                             drawCircle(c.copy(alpha = 0.5f * (1f - ring)), rr, ctr, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
                         }
                     }
+                    .pressScale(tapSrc, 0.9f)
+                    .clickable(interactionSource = tapSrc, indication = null, enabled = tappable, onClick = onTap)
                     .padding(14.dp)
                     .background(c.copy(alpha = 0.18f), CircleShape)
                     .border(2.dp, c.copy(alpha = 0.55f + 0.45f * glow), CircleShape),
@@ -331,6 +354,15 @@ private fun StatusHero(
                 },
                 label = "heroTitle",
             ) { tx -> Text(tx, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center) }
+            if (uptime != null) {
+                Text(uptime, style = MaterialTheme.typography.titleLarge, color = c, fontFamily = FontFamily.Monospace)
+            } else if (tappable) {
+                Text(
+                    stringResource(R.string.tap_to_connect),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
             if (detail.isNotEmpty()) {
                 Text(
                     detail,

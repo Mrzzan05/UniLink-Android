@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.0
+- New look for the Connection tab: the big status circle is now the connect button (tap it when not connected), with a live timer while connected.
+- Two small stat cards (keepalives OK / failed) and a chart of the last 30 keepalives (green = ok, red = failed).
+
 ## 1.14.1
 - Fix: the **Connect / Pause button on the home-screen widget** did nothing on some phones. It now runs through a tiny invisible screen that is always allowed to start the keep-alive service, opens the Wi-Fi switch when Wi-Fi is off, and shows why when there is no campus Wi-Fi. The widget also updates the moment you tap.
 
