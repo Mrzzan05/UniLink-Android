@@ -233,15 +233,17 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
     // One layout per screen shape: phone portrait keeps the emblem fixed with the details scrolling under it;
     // tablets and landscape put the two side by side; very short screens fall back to one scrolling column.
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 600.dp || maxWidth > maxHeight * 1.15f
-        val short = maxHeight < 560.dp
+        val boxW = this.maxWidth
+        val boxH = this.maxHeight
+        val wide = boxW >= 600.dp || boxW > boxH * 1.15f
+        val short = boxH < 560.dp
         val gap = Arrangement.spacedBy(12.dp)
         when {
             wide -> Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
                     verticalArrangement = gap,
-                ) { heroBlock(minOf(maxWidth * 0.36f, maxHeight * 0.55f * 1.3f).coerceIn(160.dp, 340.dp)) }
+                ) { heroBlock(minOf(boxW * 0.36f, boxH * 0.55f * 1.3f).coerceIn(160.dp, 340.dp)) }
                 Column(
                     Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
                     verticalArrangement = gap,
@@ -255,7 +257,7 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
                 detailsBlock()
             }
             else -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp), verticalArrangement = gap) {
-                heroBlock(minOf(maxWidth * 0.72f, maxHeight * 0.30f * 1.3f).coerceIn(160.dp, 300.dp))
+                heroBlock(minOf(boxW * 0.72f, boxH * 0.30f * 1.3f).coerceIn(160.dp, 300.dp))
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
                     verticalArrangement = gap,
