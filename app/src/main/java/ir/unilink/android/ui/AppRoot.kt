@@ -8,6 +8,15 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +103,8 @@ fun AppRoot(app: UniLinkApp) {
     val tick = rememberTick()
     val selected = pager.targetPage
     val appData by app.store.data.collectAsState()
+    var switcher by remember { mutableStateOf(false) }
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     fun goTo(i: Int) {
         scope.launch { pager.animateScrollToPage(i, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)) }
@@ -107,9 +118,9 @@ fun AppRoot(app: UniLinkApp) {
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             bottomBar = {
-                Box(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Box(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                     val g = LocalGlass.current
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(g.backdropBottom.copy(alpha = 0.94f))) {
+                    Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(g.backdropBottom.copy(alpha = 0.94f))) {
                     GlassSurface(Modifier.fillMaxWidth(), strong = true, shape = RoundedCornerShape(30.dp)) {
                         Row(
                             Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp),
@@ -120,6 +131,7 @@ fun AppRoot(app: UniLinkApp) {
                                 NavPill(
                                     item = t,
                                     selected = selected == i,
+                                    onLongClick = if (i == 1) ({ tick(); switcher = true }) else null,
                                     modifier = Modifier.weight(
                                         animateFloatAsState(
                                             if (selected == i) 2.1f else 1f,
@@ -179,6 +191,14 @@ fun AppRoot(app: UniLinkApp) {
                 }
             }
         }
+        AccountSwitcher(
+            app = app,
+            visible = switcher,
+            bottomPad = navInset + 84.dp,
+            onDismiss = { switcher = false },
+            onSwitched = { switcher = false; goTo(0) },
+            onManage = { switcher = false; goTo(1) },
+        )
         if (!appData.settings.tourDone) {
             TourOverlay { app.store.updateSettings { it.copy(tourDone = true) } }
         }
@@ -186,8 +206,9 @@ fun AppRoot(app: UniLinkApp) {
 }
 
 /** One tab: an icon, and a label that slides out next to it while the tab is selected. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NavPill(item: TabItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun NavPill(item: TabItem, selected: Boolean, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val label = stringResource(item.label)
     val primary = MaterialTheme.colorScheme.primary
     val bg by animateColorAsState(
@@ -206,7 +227,15 @@ private fun NavPill(item: TabItem, selected: Boolean, modifier: Modifier, onClic
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
-            .selectable(selected = selected, interactionSource = source, indication = null, role = Role.Tab, onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier
+                        .combinedClickable(interactionSource = source, indication = null, role = Role.Tab, onClick = onClick, onLongClick = onLongClick)
+                        .semantics { this.selected = selected }
+                } else {
+                    Modifier.selectable(selected = selected, interactionSource = source, indication = null, role = Role.Tab, onClick = onClick)
+                },
+            )
             .pressScale(source, 0.92f),
         contentAlignment = Alignment.Center,
     ) {

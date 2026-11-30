@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.0
+- New: **quick account switcher.** Hold the Accounts tab and a panel grows out of the tab bar with every account (avatar, name, data bar). Tap one to sign out of the current account and sign in with it; a plain tap on the tab still opens the full Accounts screen. Disabled, rejected and used-up accounts are dimmed and say why.
+- Responsive Connection screen: phones, short screens and landscape each get their own layout, tablets get a side-by-side layout, and the tab bar and panels stay centered with a maximum width.
+
 ## 1.15.0
 - New Connection tab: no card around the status. The state is a large title with the network and account under it, and the Wi-Fi emblem is the connect button: dim when disconnected, a wave of light runs up its arcs while connecting, and it glows and breathes when connected. A live timer shows how long you have been connected.
 - Two tiles (keepalives OK / failed) with a growing line chart along the bottom, and loading skeletons for "Last keepalive" and "Next check" while signing in.

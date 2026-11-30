@@ -255,4 +255,11 @@
     <string name="stat_failed">ناموفق</string>
     <string name="stat_chart">آخرین نگه‌داشت‌ها</string>
     <string name="tap_to_connect">برای اتصال روی دایره بزنید</string>
+    <string name="sw_title">تعویض حساب</string>
+    <string name="sw_empty">هنوز حسابی نیست. از بخش حساب‌ها اضافه کنید.</string>
+    <string name="sw_manage">مدیریت حساب‌ها</string>
+    <string name="sw_disabled">خاموش است</string>
+    <string name="sw_rejected">رمز رد شده است</string>
+    <string name="sw_no_data">حجم تمام شده</string>
+    <string name="sw_no_usage">حجم هنوز بررسی نشده</string>
 </resources>

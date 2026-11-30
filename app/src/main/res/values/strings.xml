@@ -255,4 +255,11 @@
     <string name="stat_failed">Failed</string>
     <string name="stat_chart">Last keepalives</string>
     <string name="tap_to_connect">Tap the circle to connect</string>
+    <string name="sw_title">Switch account</string>
+    <string name="sw_empty">No accounts yet. Add one in Accounts.</string>
+    <string name="sw_manage">Manage accounts</string>
+    <string name="sw_disabled">Turned off</string>
+    <string name="sw_rejected">Password was rejected</string>
+    <string name="sw_no_data">No data left</string>
+    <string name="sw_no_usage">Data not checked yet</string>
 </resources>

@@ -46,6 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,17 +101,11 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
         else -> StatusGrey
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .padding(bottom = LocalBarPad.current),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val heroBlock: @Composable (Dp) -> Unit = { orbW ->
         val who = listOfNotNull(st.groupName, st.accountName).joinToString(" · ")
         ConnectHero(
             modifier = Modifier.staggerIn(0),
+            orbWidth = orbW,
             phaseKey = st.phase.ordinal,
             color = color,
             lit = st.phase == Phase.Connected,
@@ -131,6 +128,8 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
             modifier = Modifier.staggerIn(1),
         )
 
+    }
+    val detailsBlock: @Composable () -> Unit = {
         Panel(Modifier.staggerIn(2)) {
             InfoRow(stringResource(R.string.conn_network), st.groupName ?: "—")
             InfoRow(stringResource(R.string.conn_account), st.accountName ?: "—")
@@ -230,6 +229,40 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
             ) { Text(stringResource(R.string.conn_pause), modifier = Modifier.alpha(if (st.phase == Phase.Connected || st.phase == Phase.Connecting || st.phase == Phase.WaitingRetry) 1f else 0.55f)) }
         }
     }
+
+    // One layout per screen shape: phone portrait keeps the emblem fixed with the details scrolling under it;
+    // tablets and landscape put the two side by side; very short screens fall back to one scrolling column.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp || maxWidth > maxHeight * 1.15f
+        val short = maxHeight < 560.dp
+        val gap = Arrangement.spacedBy(12.dp)
+        when {
+            wide -> Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { heroBlock(minOf(maxWidth * 0.36f, maxHeight * 0.55f * 1.3f).coerceIn(160.dp, 340.dp)) }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { detailsBlock() }
+            }
+            short -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = LocalBarPad.current),
+                verticalArrangement = gap,
+            ) {
+                heroBlock(200.dp)
+                detailsBlock()
+            }
+            else -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp), verticalArrangement = gap) {
+                heroBlock(minOf(maxWidth * 0.72f, maxHeight * 0.30f * 1.3f).coerceIn(160.dp, 300.dp))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { detailsBlock() }
+            }
+        }
+    }
 }
 
 @Composable
@@ -268,6 +301,7 @@ internal fun CertificateCard(p: CertPrompt, onTrust: () -> Unit) {
 @Composable
 private fun ConnectHero(
     modifier: Modifier,
+    orbWidth: Dp,
     phaseKey: Int,
     color: Color,
     lit: Boolean,
@@ -304,7 +338,7 @@ private fun ConnectHero(
         WifiOrb(
             color = c, lit = lit, wave = wave,
             modifier = Modifier
-                .size(width = 260.dp, height = 200.dp)
+                .size(width = orbWidth, height = orbWidth * (200f / 260f))
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 .pressScale(tapSrc, 0.94f)
                 .clickable(interactionSource = tapSrc, indication = null, enabled = tappable, onClick = onTap),
