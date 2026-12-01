@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.0
+- New: **quick account switcher.** Hold the Accounts tab and a panel grows out of the tab bar with every account (avatar, name, data bar). Tap one to sign out of the current account and sign in with it; a plain tap on the tab still opens the full Accounts screen. Disabled, rejected and used-up accounts are dimmed and say why.
+- Responsive Connection screen: phones, short screens and landscape each get their own layout, tablets get a side-by-side layout, and the tab bar and panels stay centered with a maximum width.
+
+## 1.15.0
+- New Connection tab: no card around the status. The state is a large title with the network and account under it, and the Wi-Fi emblem is the connect button: dim when disconnected, a wave of light runs up its arcs while connecting, and it glows and breathes when connected. A live timer shows how long you have been connected.
+- Two tiles (keepalives OK / failed) with a growing line chart along the bottom, and loading skeletons for "Last keepalive" and "Next check" while signing in.
+- Fix: opening the app could fetch the same account's remaining data many times in a row (up to 8 requests in 5 seconds). A result fetched in the last 20 seconds is now reused.
+
 ## 1.14.1
 - Fix: the **Connect / Pause button on the home-screen widget** did nothing on some phones. It now runs through a tiny invisible screen that is always allowed to start the keep-alive service, opens the Wi-Fi switch when Wi-Fi is off, and shows why when there is no campus Wi-Fi. The widget also updates the moment you tap.
 

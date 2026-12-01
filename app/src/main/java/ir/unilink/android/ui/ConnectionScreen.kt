@@ -13,7 +13,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -43,6 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,6 +85,8 @@ import ir.unilink.android.UniLinkApp
 fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
     val st by app.engine.status.collectAsState()
     val stats by app.engine.stats.collectAsState()
+    val history by app.engine.history.collectAsState()
+    val uptime = rememberUptime(st.phase == Phase.Connected)
     val ctx = LocalContext.current
     val appData by app.store.data.collectAsState()
     val usageBusy by app.engine.usageBusy.collectAsState()
@@ -93,40 +101,45 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
         else -> StatusGrey
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .padding(bottom = LocalBarPad.current),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.staggerIn(0)) { ScreenTitle(stringResource(R.string.tab_connection)) }
-
-        StatusHero(
-            modifier = Modifier.staggerIn(1),
+    val heroBlock: @Composable (Dp) -> Unit = { orbW ->
+        val who = listOfNotNull(st.groupName, st.accountName).joinToString(" · ")
+        ConnectHero(
+            modifier = Modifier.staggerIn(0),
+            orbWidth = orbW,
             phaseKey = st.phase.ordinal,
             color = color,
-            icon = when (st.phase) {
-                Phase.Connected -> Icons.Default.Check
-                Phase.Connecting, Phase.WaitingRetry -> Icons.Default.Refresh
-                Phase.NeedCertificate, Phase.AccountNeeded -> Icons.Default.Warning
-                else -> Icons.Default.Info
-            },
-            pulsing = st.phase == Phase.Connecting || st.phase == Phase.WaitingRetry,
+            lit = st.phase == Phase.Connected,
+            wave = st.phase == Phase.Connecting || st.phase == Phase.WaitingRetry,
             title = st.title,
+            subtitle = who,
             detail = st.detail,
+            uptime = uptime,
+            tappable = st.phase != Phase.Connected && st.phase != Phase.Connecting,
+            onTap = {
+                KeepAliveService.start(ctx)
+                app.engine.connectNow()
+                if (!wifiRadioOn(ctx)) openWifiPanel(ctx)
+            },
         )
 
+        StatCards(
+            okCount = stats.ok, failedCount = stats.failed, history = history,
+            okLabel = stringResource(R.string.stat_ok), failedLabel = stringResource(R.string.stat_failed),
+            modifier = Modifier.staggerIn(1),
+        )
+
+    }
+    val detailsBlock: @Composable () -> Unit = {
         Panel(Modifier.staggerIn(2)) {
             InfoRow(stringResource(R.string.conn_network), st.groupName ?: "—")
             InfoRow(stringResource(R.string.conn_account), st.accountName ?: "—")
-            InfoRow(stringResource(R.string.conn_last_keepalive), formatTime(st.lastKeepalive))
-            InfoRow(stringResource(R.string.conn_next_check), formatTime(st.nextCheck))
-            InfoRow(
-                stringResource(R.string.conn_keepalives),
-                stringResource(R.string.conn_keepalives_value, stats.ok, stats.failed),
-            )
+            if (st.phase == Phase.Connecting) {
+                SkeletonRow(stringResource(R.string.conn_last_keepalive))
+                SkeletonRow(stringResource(R.string.conn_next_check))
+            } else {
+                InfoRow(stringResource(R.string.conn_last_keepalive), formatTime(st.lastKeepalive))
+                InfoRow(stringResource(R.string.conn_next_check), formatTime(st.nextCheck))
+            }
             InfoRow(stringResource(R.string.conn_net_events), stats.netEvents.toString())
             if (stats.late > 0) {
                 InfoRow(
@@ -216,6 +229,42 @@ fun ConnectionScreen(app: UniLinkApp, goToTab: (Int) -> Unit) {
             ) { Text(stringResource(R.string.conn_pause), modifier = Modifier.alpha(if (st.phase == Phase.Connected || st.phase == Phase.Connecting || st.phase == Phase.WaitingRetry) 1f else 0.55f)) }
         }
     }
+
+    // One layout per screen shape: phone portrait keeps the emblem fixed with the details scrolling under it;
+    // tablets and landscape put the two side by side; very short screens fall back to one scrolling column.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val boxW = this.maxWidth
+        val boxH = this.maxHeight
+        val wide = boxW >= 600.dp || boxW > boxH * 1.15f
+        val short = boxH < 560.dp
+        val gap = Arrangement.spacedBy(12.dp)
+        when {
+            wide -> Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { heroBlock(minOf(boxW * 0.36f, boxH * 0.55f * 1.3f).coerceIn(160.dp, 340.dp)) }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { detailsBlock() }
+            }
+            short -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = LocalBarPad.current),
+                verticalArrangement = gap,
+            ) {
+                heroBlock(200.dp)
+                detailsBlock()
+            }
+            else -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp), verticalArrangement = gap) {
+                heroBlock(minOf(boxW * 0.72f, boxH * 0.30f * 1.3f).coerceIn(160.dp, 300.dp))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = LocalBarPad.current),
+                    verticalArrangement = gap,
+                ) { detailsBlock() }
+            }
+        }
+    }
 }
 
 @Composable
@@ -248,81 +297,33 @@ internal fun CertificateCard(p: CertPrompt, onTrust: () -> Unit) {
 }
 
 /**
- * Big status badge. The colour cross-fades, the icon morphs between states, the badge pops with a
- * spring whenever the phase changes, and a ring pulses while work is in progress.
+ * The Wi-Fi emblem is the connect button. Dim and grey when not connected, a wave of light runs up the arcs while
+ * connecting, and it glows and breathes once connected. Nothing is drawn inside a card: it sits straight on the screen.
  */
 @Composable
-private fun StatusHero(
+private fun ConnectHero(
     modifier: Modifier,
+    orbWidth: Dp,
     phaseKey: Int,
     color: Color,
-    icon: ImageVector,
-    pulsing: Boolean,
+    lit: Boolean,
+    wave: Boolean,
     title: String,
+    subtitle: String,
     detail: String,
+    uptime: String?,
+    tappable: Boolean,
+    onTap: () -> Unit,
 ) {
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "pulseAlpha",
-    )
-    val ring by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1600)),
-        label = "ring",
-    )
-    val glow = if (pulsing) pulse else 1f
-    val glowBase = if (LocalGlass.current.dark) 0.40f else 0.16f
+    val tapSrc = remember { MutableInteractionSource() }
     val c by animateColorAsState(color, tween(450), label = "heroColor")
-
     val pop = remember { Animatable(1f) }
     LaunchedEffect(phaseKey) {
-        pop.snapTo(0.82f)
-        pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))
+        pop.snapTo(0.9f)
+        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
     }
-
-    GlassSurface(modifier.fillMaxWidth().animateContentSize(softSpring()), strong = true) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(96.dp)
-                    .graphicsLayer {
-                        scaleX = pop.value
-                        scaleY = pop.value
-                    }
-                    .drawBehind {
-                        val ctr = Offset(size.width / 2, size.height / 2)
-                        val r = size.minDimension * 0.95f
-                        drawCircle(
-                            Brush.radialGradient(listOf(c.copy(alpha = glowBase * glow), Color.Transparent), ctr, r),
-                            r, ctr,
-                        )
-                        if (pulsing) {
-                            val rr = size.minDimension * (0.36f + 0.22f * ring)
-                            drawCircle(c.copy(alpha = 0.5f * (1f - ring)), rr, ctr, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-                        }
-                    }
-                    .padding(14.dp)
-                    .background(c.copy(alpha = 0.18f), CircleShape)
-                    .border(2.dp, c.copy(alpha = 0.55f + 0.45f * glow), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                AnimatedContent(
-                    targetState = icon,
-                    transitionSpec = {
-                        (scaleIn(bouncySpring(), initialScale = 0.4f) + fadeIn(tween(180))) togetherWith
-                            (scaleOut(tween(120), targetScale = 0.4f) + fadeOut(tween(100)))
-                    },
-                    label = "heroIcon",
-                ) { ic -> Icon(ic, contentDescription = null, tint = c, modifier = Modifier.size(34.dp)) }
-            }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             AnimatedContent(
                 targetState = title,
                 transitionSpec = {
@@ -330,15 +331,99 @@ private fun StatusHero(
                         (slideOutVertically(tween(160)) { -it / 3 } + fadeOut(tween(110)))
                 },
                 label = "heroTitle",
-            ) { tx -> Text(tx, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center) }
-            if (detail.isNotEmpty()) {
-                Text(
-                    detail,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
+            ) { tx -> Text(tx, style = MaterialTheme.typography.headlineLarge) }
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        WifiOrb(
+            color = c, lit = lit, wave = wave,
+            modifier = Modifier
+                .size(width = orbWidth, height = orbWidth * (200f / 260f))
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                .pressScale(tapSrc, 0.94f)
+                .clickable(interactionSource = tapSrc, indication = null, enabled = tappable, onClick = onTap),
+        )
+        Spacer(Modifier.height(6.dp))
+        if (uptime != null) {
+            Text(uptime, style = MaterialTheme.typography.titleLarge, color = c, fontFamily = FontFamily.Monospace)
+        } else if (tappable) {
+            Text(
+                stringResource(R.string.tap_to_connect),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (detail.isNotEmpty()) {
+            Text(
+                detail,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Three arcs and a dot, drawn by hand so the glow, the metallic fade and the running wave are all one shape. */
+@Composable
+private fun WifiOrb(color: Color, lit: Boolean, wave: Boolean, modifier: Modifier) {
+    val t = rememberInfiniteTransition(label = "orb")
+    val phase by t.animateFloat(0f, 4f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.LinearEasing)), label = "wave")
+    val breath by t.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "breath")
+    val light = androidx.compose.ui.graphics.lerp(color, Color.White, 0.4f)
+    Canvas(modifier) {
+        val w = size.width
+        val cx = w / 2f
+        val cy = size.height * 0.80f
+        val stroke = w * 0.085f
+        val radii = floatArrayOf(w * 0.20f, w * 0.40f, w * 0.60f)
+        val arcStyle = { width: Float -> androidx.compose.ui.graphics.drawscope.Stroke(width, cap = androidx.compose.ui.graphics.StrokeCap.Round) }
+        if (lit) {
+            // Soft halo behind the emblem.
+            drawCircle(
+                Brush.radialGradient(listOf(color.copy(alpha = 0.30f * breath), Color.Transparent), Offset(cx, cy - radii[1]), w * 0.55f),
+                w * 0.55f, Offset(cx, cy - radii[1]),
+            )
+            for (k in 1..3) for (i in 0..2) {
+                drawArc(
+                    color.copy(alpha = 0.10f * breath), 225f, 90f, false,
+                    Offset(cx - radii[i], cy - radii[i]), androidx.compose.ui.geometry.Size(radii[i] * 2, radii[i] * 2),
+                    style = arcStyle(stroke * (1f + 0.55f * k)),
                 )
             }
         }
+        val brush = Brush.verticalGradient(listOf(light, color), startY = cy - radii[2], endY = cy)
+        for (i in 0..2) {
+            val a = when {
+                wave -> {
+                    val d = (phase - i).let { if (it < 0f) it + 4f else it }
+                    ((1f - d / 1.5f).coerceIn(0f, 1f) * 0.75f + 0.25f)
+                }
+                lit -> 1f
+                else -> 0.35f
+            }
+            drawArc(
+                brush, 225f, 90f, false, Offset(cx - radii[i], cy - radii[i]),
+                androidx.compose.ui.geometry.Size(radii[i] * 2, radii[i] * 2), alpha = a, style = arcStyle(stroke),
+            )
+        }
+        drawCircle(brush, w * 0.07f, Offset(cx, cy), alpha = if (lit || wave) 1f else 0.5f)
+    }
+}
+
+@Composable
+private fun SkeletonRow(label: String) {
+    val t = rememberInfiniteTransition(label = "skel")
+    val a by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "skelAlpha")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Box(
+            Modifier.size(width = 90.dp, height = 12.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = a * 0.4f)),
+        )
     }
 }
