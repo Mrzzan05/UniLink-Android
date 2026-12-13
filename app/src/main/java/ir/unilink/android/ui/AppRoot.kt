@@ -8,8 +8,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -115,11 +113,7 @@ fun AppRoot(app: UniLinkApp) {
     // Back from any other tab returns to the first one before the app closes.
     BackHandler(enabled = pager.currentPage != 0) { goTo(0) }
 
-    val glass = LocalGlass.current
-    val backdrop = rememberLayerBackdrop {
-        drawRect(Brush.verticalGradient(listOf(glass.backdropTop, glass.backdropBottom)))
-        drawContent()
-    }
+    val backdrop: Any? = null // liquid-glass backdrop is parked, see LiquidGlass.kt
     GlassBackdrop {
       CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Scaffold(
@@ -179,8 +173,7 @@ fun AppRoot(app: UniLinkApp) {
                             Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f to Color.Black),
                             blendMode = BlendMode.DstIn,
                         )
-                    }
-                    .layerBackdrop(backdrop),
+                    },
                 beyondViewportPageCount = tabs.size,
                 key = { it },
             ) { page ->

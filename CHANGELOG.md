@@ -1,7 +1,7 @@
 # Changelog
 
-## 1.17.0
-- Experimental: **liquid glass** tab bar and account-switcher panel (Android 13+). They blur and bend (refract) whatever is behind them, using the open-source Backdrop library (Apache-2.0). Older phones keep the previous frosted look.
+## 1.17.1
+- Prepared for a liquid-glass tab bar and switcher panel; the effect itself is parked until the build tools are upgraded (the library needs a newer Android Gradle Plugin and Compose). No visible change from 1.16.
 
 ## 1.16.0
 - New: **quick account switcher.** Hold the Accounts tab and a panel grows out of the tab bar with every account (avatar, name, data bar). Tap one to sign out of the current account and sign in with it; a plain tap on the tab still opens the full Accounts screen. Disabled, rejected and used-up accounts are dimmed and say why.

@@ -1,40 +1,21 @@
 package ir.unilink.android.ui
 
-import android.os.Build
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 
 /**
- * Liquid glass (blur + refraction of whatever is behind) built on the Kyant0 "Backdrop" library.
- * Needs Android 13 (API 33) for the lens effect; older phones keep the frosted look from [GlassSurface].
- * Everything that touches the library lives in this file so it can be swapped or removed in one place.
+ * Liquid glass (real blur + refraction) is parked: the Backdrop library pulls in Compose 1.10, which needs a newer
+ * Android Gradle Plugin, Kotlin and compileSdk than this project uses. Until the toolchain is upgraded these are no-ops
+ * and [GlassSurface] keeps its frosted look.
  */
-val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+val LocalBackdrop = staticCompositionLocalOf<Any?> { null }
 
 @Composable
-fun liquidGlassAvailable(): Boolean = Build.VERSION.SDK_INT >= 33 && LocalBackdrop.current != null
+fun liquidGlassAvailable(): Boolean = false
 
 @Composable
-fun Modifier.liquidGlass(shape: RoundedCornerShape, tint: Color): Modifier {
-    val backdrop = LocalBackdrop.current
-    if (Build.VERSION.SDK_INT < 33 || backdrop == null) return this
-    return this.drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            vibrancy()
-            blur(6.dp.toPx())
-            lens(12.dp.toPx(), 24.dp.toPx())
-        },
-        onDrawSurface = { drawRect(tint) },
-    )
-}
+@Suppress("UNUSED_PARAMETER")
+fun Modifier.liquidGlass(shape: RoundedCornerShape, tint: Color): Modifier = this
