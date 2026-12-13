@@ -81,14 +81,19 @@ fun GlassSurface(
     modifier: Modifier = Modifier,
     strong: Boolean = false,
     shape: RoundedCornerShape = RoundedCornerShape(24.dp),
+    liquid: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val g = LocalGlass.current
+    val lens = liquid && liquidGlassAvailable()
+    val edge = Brush.linearGradient(listOf(g.glassEdgeHi, g.glassEdgeLo))
     Box(
-        modifier
-            .clip(shape)
-            .background(if (strong) g.glassFillStrong else g.glassFill)
-            .border(1.dp, Brush.linearGradient(listOf(g.glassEdgeHi, g.glassEdgeLo)), shape),
+        if (lens) {
+            // Real blur + refraction of what is behind; the tint is lighter because the backdrop does the work.
+            modifier.liquidGlass(shape, (if (strong) g.glassFillStrong else g.glassFill).copy(alpha = 0.28f)).border(1.dp, edge, shape)
+        } else {
+            modifier.clip(shape).background(if (strong) g.glassFillStrong else g.glassFill).border(1.dp, edge, shape)
+        },
     ) {
         // Without a Surface/Card nothing sets the text colour, and it would default to black.
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { content() }

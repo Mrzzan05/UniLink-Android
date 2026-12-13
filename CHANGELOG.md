@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.17.0
+- Experimental: **liquid glass** tab bar and account-switcher panel (Android 13+). They blur and bend (refract) whatever is behind them, using the open-source Backdrop library (Apache-2.0). Older phones keep the previous frosted look.
+
+## 1.16.0
+- New: **quick account switcher.** Hold the Accounts tab and a panel grows out of the tab bar with every account (avatar, name, data bar). Tap one to sign out of the current account and sign in with it; a plain tap on the tab still opens the full Accounts screen. Disabled, rejected and used-up accounts are dimmed and say why.
+- Responsive Connection screen: phones, short screens and landscape each get their own layout, tablets get a side-by-side layout, and the tab bar and panels stay centered with a maximum width.
+
+## 1.15.0
+- New Connection tab: no card around the status. The state is a large title with the network and account under it, and the Wi-Fi emblem is the connect button: dim when disconnected, a wave of light runs up its arcs while connecting, and it glows and breathes when connected. A live timer shows how long you have been connected.
+- Two tiles (keepalives OK / failed) with a growing line chart along the bottom, and loading skeletons for "Last keepalive" and "Next check" while signing in.
+- Fix: opening the app could fetch the same account's remaining data many times in a row (up to 8 requests in 5 seconds). A result fetched in the last 20 seconds is now reused.
+
+## 1.14.1
+- Fix: the **Connect / Pause button on the home-screen widget** did nothing on some phones. It now runs through a tiny invisible screen that is always allowed to start the keep-alive service, opens the Wi-Fi switch when Wi-Fi is off, and shows why when there is no campus Wi-Fi. The widget also updates the moment you tap.
+
+## 1.14.0
+- New: **Use this account** button on every usable account card. It makes the account the default, signs out of the one in use, signs in with it and opens the Connection tab. It tries only that account: if its password is rejected or its data is used up, the Connection tab says so instead of silently using another account. Settings has "Switch right after choosing an account" (on by default); when off, the button only makes the account the default.
+- New: the **Connection tab** now shows a red "Password rejected" card whenever an enabled account has a rejected password (also while another account is signed in), with a button to the Accounts tab. Accounts with a rejected password get a red **Fix password** button.
+
+## 1.13.1
+- Fix: the battery guide button did nothing when battery use was already unrestricted. It now opens the app settings page (with the per-app Battery entry) in that case, and the system allow dialog otherwise.
+
+## 1.13.0
+- New: **first-run tour**. New installs see six short cards (accounts, trusting the portal, connecting, remaining data, background permissions) with a Skip button; Back also skips. It is shown once; Settings has "Show the tour again". Existing installs do not see it.
+- New: **battery guide** in Settings with step-by-step instructions for Samsung, Xiaomi/Redmi/POCO, Huawei/Honor, Oppo/Realme/OnePlus, Vivo/iQOO and Pixel/other phones (your phone's brand opens first), plus a button for the battery permission. Persian and English. The battery button opens the system dialog when battery use is restricted, otherwise the app settings page (where the per-app Battery entry is).
+
 ## 1.12.1
 - Fix: sign-in could stall for minutes while the portal answered logins instantly. The quick "is an account already live?" check was treated as a failed network whenever it merely timed out, so UniLink waited and retried instead of signing in (only pressing Connect, which skips that check, got through). A slow answer no longer blocks the sign-in; only a portal that cannot be reached at all triggers the quick-retry path. The check also gives up after 4 s of silence instead of 15 s.
 - Fix: pressing Connect now shows "Signing in…" immediately instead of looking frozen while an earlier attempt finishes.

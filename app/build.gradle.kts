@@ -12,8 +12,8 @@ android {
         applicationId = "ir.unilink.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.12.1"
+        versionCode = 34
+        versionName = "1.17.0"
 
         // Drop translations of libraries we don't ship a UI for (the app itself is en + fa).
         @Suppress("DEPRECATION")
@@ -86,6 +86,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Installs the baseline profiles that ship with Compose, so the first launch is faster.
+    implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
 
     testImplementation(kotlin("test"))

@@ -194,6 +194,11 @@ fun SettingsScreen(app: UniLinkApp) {
                 s.preferMostData,
             ) { v -> app.store.updateSettings { it.copy(preferMostData = v) } }
             SwitchRow(
+                stringResource(R.string.set_switch_title),
+                stringResource(R.string.set_switch_sub),
+                s.switchOnUse,
+            ) { v -> app.store.updateSettings { it.copy(switchOnUse = v) } }
+            SwitchRow(
                 stringResource(R.string.set_problems_title),
                 stringResource(R.string.set_problems_sub),
                 s.notifyProblems,
@@ -223,6 +228,13 @@ fun SettingsScreen(app: UniLinkApp) {
                 stringResource(R.string.set_batt_title), stringResource(R.string.set_batt_sub), batteryOk,
             ) { requestBatteryUnrestricted(ctx) }
         }
+
+        BatteryGuidePanel()
+
+        OutlinedButton(
+            onClick = { app.store.updateSettings { it.copy(tourDone = false) } },
+            modifier = Modifier.padding(top = 6.dp),
+        ) { Text(stringResource(R.string.set_tour_again)) }
 
         AboutPanel()
 
