@@ -1,0 +1,1 @@
+Major v2.0.0 release: complete UniLink Noir UI redesign (AMOLED/Carbon/Ink/Light themes, 8 accents, Vazirmatn & Archivo fonts, Morphing Pill/Ring/Slide connect controls, 4-tab elastic dock, adaptive icon & Noir widget) plus major reliability, OkHttp, storage safety, and battery Doze-alarm fixes.

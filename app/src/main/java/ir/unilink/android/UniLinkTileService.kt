@@ -1,5 +1,7 @@
 package ir.unilink.android
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -11,7 +13,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Quick Settings tile. Tap while connected (or connecting) to pause and sign out; tap otherwise to
+ * Quick Settings tile. Tap while connected (or connecting) to pause and sign out; tap when a
+ * certificate or account action is required to open the app straight to that screen; otherwise
  * start the background service and connect.
  */
 class UniLinkTileService : TileService() {
@@ -39,11 +42,35 @@ class UniLinkTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val phase = app.engine.status.value.phase
-        if (phase == Phase.Connected || phase == Phase.Connecting) {
-            app.engine.pauseAndSignOut()
+        when (phase) {
+            Phase.Connected, Phase.Connecting -> app.engine.pauseAndSignOut()
+            Phase.NeedCertificate -> openApp(tab = 0)
+            Phase.AccountNeeded -> openApp(tab = 1)
+            else -> {
+                val started = runCatching { KeepAliveService.start(this) }.isSuccess
+                if (started) {
+                    app.engine.connectNow()
+                } else {
+                    // Android 14+ may block direct FGS launch from a background tile; route via activity.
+                    openApp(tab = 0)
+                }
+            }
+        }
+    }
+
+    private fun openApp(tab: Int) {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_TAB, tab)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val pi = PendingIntent.getActivity(
+                this, 50 + tab, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            runCatching { startActivityAndCollapse(pi) }
         } else {
-            runCatching { KeepAliveService.start(this) }
-            app.engine.connectNow()
+            @Suppress("DEPRECATION")
+            runCatching { startActivityAndCollapse(intent) }
         }
     }
 

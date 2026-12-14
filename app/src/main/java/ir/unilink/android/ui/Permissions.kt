@@ -25,6 +25,16 @@ fun notificationsEnabled(ctx: Context): Boolean {
 fun batteryUnrestricted(ctx: Context) =
     (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
 
+fun openAppSettings(ctx: Context) {
+    runCatching {
+        ctx.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
 fun openNotificationSettings(ctx: Context) {
     runCatching {
         ctx.startActivity(

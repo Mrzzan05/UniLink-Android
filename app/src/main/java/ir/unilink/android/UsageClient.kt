@@ -48,7 +48,7 @@ class UsageClient(private val network: Network?, private val pin: String?) {
     private fun client(cap: Capture, bound: Boolean): OkHttpClient {
         val trust = PinTrust(pin, cap)
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), SecureRandom()) }
-        val b = OkHttpClient.Builder()
+        val b = SharedHttp.baseClient.newBuilder()
         if (bound && network != null) {
             b.socketFactory(network.socketFactory).dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {

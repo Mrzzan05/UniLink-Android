@@ -33,6 +33,13 @@ data class UsageInfo(
     /** 0..1 share of the allowance already used, or null when unlimited/unknown. */
     val fraction: Float?
         get() = allottedMb?.takeIf { it > 0 }?.let { (usedMb / it).coerceIn(0.0, 1.0).toFloat() }
+
+    /** 0..1 share of the allowance still REMAINING (authoritative for all progress bars). */
+    val remainingFraction: Float?
+        get() = allottedMb?.takeIf { it > 0 }?.let { total ->
+            val left = remainingMb ?: (total - usedMb)
+            (left / total).coerceIn(0.0, 1.0).toFloat()
+        }
 }
 
 data class NetworkGroup(

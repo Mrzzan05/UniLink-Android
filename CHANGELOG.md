@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.0
+- **Complete Noir UI redesign:** new UniLink Noir visual system with **AMOLED Pure Black**, **Carbon**, **Midnight Ink** and **Editorial Light** surfaces, **8 accent colors**, and optional ambient status glow in **Settings → Noir Studio**.
+- **Bundled open-source typography:** **Vazirmatn** for crisp Persian (RTL), **Archivo / Archivo Expanded** for English, and **JetBrains Mono** tabular numerals for timers, remaining data, logs and SHA-256 fingerprints.
+- **Connection Command Deck:** Split-Flap status display, true rolling uptime odometer (stored in the engine so it survives reopen/rotation), hero Active Account & remaining-data card with 1-tap account switcher, and **3 selectable Connect controls** (Morphing Pill, Orbital Ring, Slide-to-Connect).
+- **4-tab Floating Noir Dock + Mini Status Pill:** elastic sliding indicator, live status pill above the dock on other tabs, and Networks manager accessible from both the Connection header chip and Settings.
+- **Activity Console, Noir Bottom Sheets, Adaptive Icon & Noir Widget:** log filters (`All / Issues / Usage`) with 1-tap Copy & Share, rotation-safe Noir bottom sheets (`rememberSaveable`), `usageUrl` editing & Urmia preset restore in Networks, Android 13+ Adaptive + Monochrome icon, and matching Noir home widget.
+- **Core reliability & battery fixes:** background serialized encrypted saves with boot-error data-loss protection; shared OkHttpClient Dispatcher (fixes thread-pool leak); race-condition fixes in `useAccount`, `pauseAndSignOut` and `doKeepalive`; thread-safe `DateTimeFormatter`; `AlarmManager` Doze wakeups when CPU wake lock is off; notification quick Pause/Connect action and remaining data; instant language refresh; restored Wi-Fi-off banner; interactive VPN split-tunneling guide; usage-portal cert approval on Connection tab; fixed inverted bar and quota checks in Account Switcher; working per-account refresh button; fixed Wi-Fi roaming SSID clearing and Location permission re-registration.
+
+## 1.17.1
+- Prepared for a liquid-glass tab bar and switcher panel; the effect itself is parked until the build tools are upgraded (the library needs a newer Android Gradle Plugin and Compose). No visible change from 1.16.
+
+## 1.16.0
+- New: **quick account switcher.** Hold the Accounts tab and a panel grows out of the tab bar with every account (avatar, name, data bar). Tap one to sign out of the current account and sign in with it; a plain tap on the tab still opens the full Accounts screen. Disabled, rejected and used-up accounts are dimmed and say why.
+- Responsive Connection screen: phones, short screens and landscape each get their own layout, tablets get a side-by-side layout, and the tab bar and panels stay centered with a maximum width.
+
+## 1.15.0
+- New Connection tab: no card around the status. The state is a large title with the network and account under it, and the Wi-Fi emblem is the connect button: dim when disconnected, a wave of light runs up its arcs while connecting, and it glows and breathes when connected. A live timer shows how long you have been connected.
+- Two tiles (keepalives OK / failed) with a growing line chart along the bottom, and loading skeletons for "Last keepalive" and "Next check" while signing in.
+- Fix: opening the app could fetch the same account's remaining data many times in a row (up to 8 requests in 5 seconds). A result fetched in the last 20 seconds is now reused.
+
 ## 1.14.1
 - Fix: the **Connect / Pause button on the home-screen widget** did nothing on some phones. It now runs through a tiny invisible screen that is always allowed to start the keep-alive service, opens the Wi-Fi switch when Wi-Fi is off, and shows why when there is no campus Wi-Fi. The widget also updates the moment you tap.
 

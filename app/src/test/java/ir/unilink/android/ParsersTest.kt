@@ -26,6 +26,18 @@ class UsageParserTest {
         val info = assertNotNull(UsageParser.parse(fixture(), now = 0L))
         val f = assertNotNull(info.fraction)
         assertEquals(0.82, f.toDouble(), 0.01)
+        val rem = assertNotNull(info.remainingFraction)
+        assertEquals(0.18, rem.toDouble(), 0.01)
+    }
+
+    @Test
+    fun remainingFractionClampsAndHandlesUnlimited() {
+        val full = UsageInfo(allottedMb = 1000.0, usedMb = 0.0, remainingMb = 1000.0, renewal = "", fetchedAt = 0L)
+        assertEquals(1.0f, full.remainingFraction)
+        val empty = UsageInfo(allottedMb = 1000.0, usedMb = 1200.0, remainingMb = 0.0, renewal = "", fetchedAt = 0L)
+        assertEquals(0.0f, empty.remainingFraction)
+        val unlim = UsageInfo(allottedMb = null, usedMb = 500.0, remainingMb = null, renewal = "", fetchedAt = 0L)
+        assertNull(unlim.remainingFraction)
     }
 
     @Test
@@ -169,5 +181,26 @@ class LoginOrderTest {
     fun formatsSizes() {
         assertEquals("840 MB", formatMb(840.0))
         assertEquals("1.5 GB", formatMb(1536.0))
+    }
+}
+
+class AccountExhaustionTest {
+    private val group = NetworkGroup(name = "Urmia", ssids = listOf("UUWN"), portalUrls = listOf("https://192.168.100.40:8090/"))
+
+    @Test
+    fun resetsAutomaticallyInNewMonth() {
+        val dec15 = java.time.ZonedDateTime.of(2026, 12, 15, 10, 0, 0, 0, group.zone()).toInstant().toEpochMilli()
+        val jan01 = java.time.ZonedDateTime.of(2027, 1, 1, 10, 0, 0, 0, group.zone()).toInstant().toEpochMilli()
+        val acc = Account(name = "A", username = "1", password = "p", exhaustedMonth = "2026-12", exhaustedAt = dec15)
+        assertTrue(acc.isExhaustedNow(group, dec15 + 3_600_000L))
+        assertFalse(acc.isExhaustedNow(group, jan01))
+    }
+
+    @Test
+    fun probesHourlyOnFirstDayOfMonth() {
+        val day1Morning = java.time.ZonedDateTime.of(2026, 12, 1, 8, 0, 0, 0, group.zone()).toInstant().toEpochMilli()
+        val acc = Account(name = "A", username = "1", password = "p", exhaustedMonth = "2026-12", exhaustedAt = day1Morning)
+        assertTrue(acc.isExhaustedNow(group, day1Morning + 30 * 60_000L))
+        assertFalse(acc.isExhaustedNow(group, day1Morning + 61 * 60_000L))
     }
 }

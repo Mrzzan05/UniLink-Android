@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -50,21 +51,48 @@ private object Crypto {
     }
 }
 
-/** Encrypted, atomically-written settings store exposed as a StateFlow. */
+/**
+ * Encrypted, atomically-written settings store exposed as a StateFlow.
+ *
+ * Writes are serialized on a dedicated background thread so encryption and disk I/O never stall the
+ * main thread. If existing encrypted files fail to decrypt transiently (for example during early boot
+ * before the Keystore is ready), automatic background updates refuse to overwrite them so user
+ * accounts cannot be wiped silently.
+ */
 class Store(private val ctx: Context) {
     private val file = File(ctx.filesDir, "unilink.dat")
     private val backup = File(ctx.filesDir, "unilink.bak")
     private val temp = File(ctx.filesDir, "unilink.tmp")
 
+    private val io = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "unilink-store").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var loadFailed = false
+
     private val _data = MutableStateFlow(load())
     val data: StateFlow<AppData> = _data.asStateFlow()
 
     @Synchronized
-    fun update(block: (AppData) -> AppData) {
+    fun update(userInitiated: Boolean = true, block: (AppData) -> AppData) {
+        // Retry loading if an earlier boot-time Keystore read failed and the files are still untouched.
+        if (loadFailed && !userInitiated) {
+            tryRecover()?.let { recovered ->
+                loadFailed = false
+                _data.value = recovered
+            }
+        }
         val next = block(_data.value)
         if (next != _data.value) {
             _data.value = next
-            save(next)
+            // Never let a background tick overwrite unread encrypted user files with defaults.
+            if (loadFailed && !userInitiated) return
+            if (loadFailed && userInitiated) {
+                preserveUnreadable()
+                loadFailed = false
+            }
+            io.execute { save(next) }
         }
     }
 
@@ -91,9 +119,10 @@ class Store(private val ctx: Context) {
 
     fun deleteGroup(id: String) = update { d -> d.copy(groups = d.groups.filterNot { it.id == id }) }
 
-    fun updateSettings(block: (Settings) -> Settings) = update { d -> d.copy(settings = block(d.settings)) }
+    fun updateSettings(userInitiated: Boolean = true, block: (Settings) -> Settings) =
+        update(userInitiated = userInitiated) { d -> d.copy(settings = block(d.settings)) }
 
-    private fun load(): AppData {
+    private fun tryRecover(): AppData? {
         for (f in listOf(file, backup)) {
             try {
                 if (f.exists()) {
@@ -101,12 +130,27 @@ class Store(private val ctx: Context) {
                     return appDataFromJson(JSONObject(json))
                 }
             } catch (_: Exception) {
-                // try the backup, then fall back to defaults
+                // try backup
             }
         }
+        return null
+    }
+
+    private fun load(): AppData {
+        val hadFiles = file.exists() || backup.exists()
+        tryRecover()?.let { return it }
+        if (hadFiles) loadFailed = true
         return AppData.default()
     }
 
+    private fun preserveUnreadable() {
+        runCatching {
+            val recovery = File(ctx.filesDir, "unilink.recovery.dat")
+            if (file.exists() && !recovery.exists()) file.copyTo(recovery, overwrite = false)
+        }
+    }
+
+    @Synchronized
     private fun save(d: AppData) {
         try {
             val blob = Crypto.encrypt(d.toJson().toString().toByteArray(Charsets.UTF_8))

@@ -1,8 +1,8 @@
 package ir.unilink.android
 
 import android.content.Context
-import androidx.annotation.StringRes
 import android.net.Network
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,11 +20,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import java.text.SimpleDateFormat
 import java.time.Instant
+import java.time.LocalTime
 import java.time.YearMonth
-import java.util.Date
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Keepalive health since the service started: used to judge battery settings with real numbers. */
 data class KeepaliveStats(
@@ -51,11 +52,17 @@ data class EngineStatus(
     val phase: Phase = Phase.Stopped,
     val title: String = "Stopped",
     val detail: String = "",
+    val groupId: String? = null,
     val groupName: String? = null,
     val accountId: String? = null,
     val accountName: String? = null,
     val lastKeepalive: Long = 0L,
     val nextCheck: Long = 0L,
+    /** Epoch ms when the current Connected session started, or 0 when disconnected. */
+    val connectedSince: Long = 0L,
+    val currentSsid: String? = null,
+    val vpnUp: Boolean = false,
+    val vpnBlocked: Boolean = false,
     val pendingCert: CertPrompt? = null,
 )
 
@@ -75,6 +82,11 @@ class Engine(private val ctx: Context, private val store: Store) {
     private val _stats = MutableStateFlow(KeepaliveStats())
     val stats: StateFlow<KeepaliveStats> = _stats.asStateFlow()
 
+    /** Result of the last keepalives (true = ok), oldest first; drawn as a small chart on the Connection tab. */
+    private val _history = MutableStateFlow<List<Boolean>>(emptyList())
+    val history: StateFlow<List<Boolean>> = _history.asStateFlow()
+    private fun recordResult(ok: Boolean) { _history.update { (it + ok).takeLast(30) } }
+
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val logLines: StateFlow<List<String>> = _log.asStateFlow()
 
@@ -92,21 +104,23 @@ class Engine(private val ctx: Context, private val store: Store) {
     private var noAccountsNotified = false
 
     private var job: Job? = null
-    private var tracker: WifiTracker? = null
+    @Volatile private var tracker: WifiTracker? = null
 
     @Volatile private var paused = false
+    @Volatile private var switching = false
     @Volatile private var userRequested = false
     /** Set by Connect: skip the "is a session already live?" probe and sign in fresh. */
     @Volatile private var forceFresh = false
     /** Set by "Use this account": the next sign-in tries only this account and reports why it failed. */
     @Volatile private var forcedAccountId: String? = null
     @Volatile private var retryAt = 0L
+    @Volatile private var connectedSince = 0L
+    @Volatile private var session: Session? = null
     private var lastSignature = ""
     private var lastMatchNote = ""
     private var failures = 0
     private var nextKeepalive = 0L
     private var lastKeepalive = 0L
-    private var session: Session? = null
 
     private class Session(
         val groupId: String,
@@ -136,7 +150,10 @@ class Engine(private val ctx: Context, private val store: Store) {
         val t = WifiTracker(ctx) { onNetworkEvent() }
         tracker = t
         paused = false
+        switching = false
+        connectedSince = 0L
         _stats.value = KeepaliveStats()
+        _history.value = emptyList()
         t.start()
         job = scope.launch { loop(t) }
         log("Service started")
@@ -149,6 +166,8 @@ class Engine(private val ctx: Context, private val store: Store) {
         tracker?.stop()
         tracker = null
         session = null
+        connectedSince = 0L
+        switching = false
         _status.value = EngineStatus(title = str(R.string.st_stopped))
         log("Service stopped")
     }
@@ -160,8 +179,19 @@ class Engine(private val ctx: Context, private val store: Store) {
         forceFresh = true
         failures = 0
         retryAt = 0L
+        val t = tracker
         // Show the effect of the tap at once; the loop may still be finishing an earlier attempt.
-        _status.update { it.copy(phase = Phase.Connecting, title = str(R.string.st_signing_in), detail = it.groupName ?: "", pendingCert = null) }
+        _status.update {
+            it.copy(
+                phase = Phase.Connecting,
+                title = str(R.string.st_signing_in),
+                detail = it.groupName ?: "",
+                currentSsid = t?.ssid() ?: it.currentSsid,
+                vpnUp = t?.vpnUp ?: it.vpnUp,
+                vpnBlocked = false,
+                pendingCert = null,
+            )
+        }
         UniLinkWidget.refresh(ctx)
         wake.trySend(Unit)
     }
@@ -176,24 +206,50 @@ class Engine(private val ctx: Context, private val store: Store) {
         }
         val g = store.data.value.groups.firstOrNull { it.id == groupId } ?: return
         val acc = g.accounts.firstOrNull { it.id == accountId } ?: return
-        if (session?.accountId == accountId) return // already signed in with it
+        if (session?.accountId == accountId && _status.value.phase == Phase.Connected) return
         paused = false
+        switching = true
         userRequested = true
         forceFresh = true
         forcedAccountId = accountId
         failures = 0
         retryAt = 0L
-        _status.update { it.copy(phase = Phase.Connecting, title = str(R.string.st_signing_in), detail = acc.name, pendingCert = null) }
+        connectedSince = 0L
+        val t = tracker
+        _status.update {
+            it.copy(
+                phase = Phase.Connecting,
+                title = str(R.string.st_signing_in),
+                detail = acc.name,
+                groupId = g.id,
+                groupName = g.name,
+                accountId = acc.id,
+                accountName = acc.name,
+                connectedSince = 0L,
+                currentSsid = t?.ssid() ?: it.currentSsid,
+                vpnUp = t?.vpnUp ?: it.vpnUp,
+                vpnBlocked = false,
+                pendingCert = null,
+            )
+        }
         scope.launch {
-            val s = session
-            session = null
-            val net = tracker?.network
-            val sg = s?.let { x -> store.data.value.groups.firstOrNull { it.id == x.groupId } }
-            if (s != null && net != null && sg != null) {
-                val ok = opLock.withLock { runCatching { PortalClient(net, sg.pins[s.url]).logout(s.url, s.username) }.getOrDefault(false) }
-                log("Switching to \"${acc.name}\": " + if (ok) "signed out \"${s.accountName}\"" else "sign-out of \"${s.accountName}\" failed")
-            } else log("Switching to \"${acc.name}\"")
-            wake.trySend(Unit)
+            try {
+                opLock.withLock {
+                    val s = session
+                    session = null
+                    val net = tracker?.network
+                    val sg = s?.let { x -> store.data.value.groups.firstOrNull { it.id == x.groupId } }
+                    if (s != null && net != null && sg != null) {
+                        val ok = runCatching { PortalClient(net, sg.pins[s.url]).logout(s.url, s.username) }.getOrDefault(false)
+                        log("Switching to \"${acc.name}\": " + if (ok) "signed out \"${s.accountName}\"" else "sign-out of \"${s.accountName}\" failed")
+                    } else {
+                        log("Switching to \"${acc.name}\"")
+                    }
+                }
+            } finally {
+                switching = false
+                wake.trySend(Unit)
+            }
         }
     }
 
@@ -202,19 +258,61 @@ class Engine(private val ctx: Context, private val store: Store) {
         wake.trySend(Unit)
     }
 
+    /** Called by AlarmManager wakeup while CPU wake lock is disabled. */
+    fun wakeFromAlarm() {
+        wake.trySend(Unit)
+    }
+
+    /** Re-registers the Wi-Fi callback immediately after Location permission is granted. */
+    fun onLocationGranted() {
+        tracker?.restart()
+        lastSignature = ""
+        lastMatchNote = ""
+        retryAt = 0L
+        wake.trySend(Unit)
+    }
+
+    /** Re-renders live status text after an in-app language change. */
+    fun refreshLocalization() {
+        val cur = _status.value
+        val g = cur.groupId?.let { id -> store.data.value.groups.firstOrNull { it.id == id } }
+        when (cur.phase) {
+            Phase.Stopped -> _status.value = cur.copy(title = str(R.string.st_stopped))
+            Phase.Paused -> _status.value = cur.copy(title = str(R.string.st_paused), detail = str(R.string.st_paused_d))
+            Phase.Connected -> if (g != null && session != null) setConnected(g)
+            Phase.Connecting -> _status.value = cur.copy(title = str(R.string.st_signing_in))
+            Phase.NeedCertificate -> {
+                val changed = cur.pendingCert?.changed == true
+                _status.value = cur.copy(
+                    title = str(R.string.st_review_cert),
+                    detail = if (changed) str(R.string.st_cert_changed_d) else str(R.string.st_cert_new_d),
+                )
+            }
+            Phase.WaitingRetry -> _status.value = cur.copy(title = str(R.string.st_wait_retry))
+            Phase.WaitingWifi, Phase.AccountNeeded -> wake.trySend(Unit)
+        }
+        UniLinkWidget.refresh(ctx)
+    }
+
     fun pauseAndSignOut() {
         paused = true
         userRequested = false
+        forcedAccountId = null
+        connectedSince = 0L
+        setStatus(Phase.Paused, str(R.string.st_paused), str(R.string.st_paused_d))
+        UniLinkWidget.refresh(ctx)
         scope.launch {
-            val s = session
-            session = null
-            val net = tracker?.network
-            val g = s?.let { x -> store.data.value.groups.firstOrNull { it.id == x.groupId } }
-            if (s != null && net != null && g != null) {
-                val ok = opLock.withLock { PortalClient(net, g.pins[s.url]).logout(s.url, s.username) }
-                log(if (ok) "Signed out" else "Sign-out request failed")
+            opLock.withLock {
+                val s = session
+                session = null
+                val net = tracker?.network
+                val g = s?.let { x -> store.data.value.groups.firstOrNull { it.id == x.groupId } }
+                if (s != null && net != null && g != null) {
+                    val ok = runCatching { PortalClient(net, g.pins[s.url]).logout(s.url, s.username) }.getOrDefault(false)
+                    log(if (ok) "Signed out" else "Sign-out request failed")
+                }
             }
-            setStatus(Phase.Paused, str(R.string.st_paused), str(R.string.st_paused_d))
+            if (paused) setStatus(Phase.Paused, str(R.string.st_paused), str(R.string.st_paused_d))
         }
         wake.trySend(Unit)
     }
@@ -228,8 +326,11 @@ class Engine(private val ctx: Context, private val store: Store) {
         wake.trySend(Unit)
     }
 
-    /** Fetches the data allowance of one account, or of every usable account when [accountId] is null. */
-    fun refreshUsage(groupId: String, accountId: String? = null) {
+    /**
+     * Fetches the data allowance of one account, or of every usable account when [accountId] is null.
+     * Pass [force] = true on manual user taps so a recent automatic check does not skip it.
+     */
+    fun refreshUsage(groupId: String, accountId: String? = null, force: Boolean = false) {
         scope.launch {
             val g = store.data.value.groups.firstOrNull { it.id == groupId } ?: return@launch
             if (g.usageUrl.isBlank()) return@launch
@@ -239,14 +340,30 @@ class Engine(private val ctx: Context, private val store: Store) {
                 _usageBusy.update { it + targets.map { a -> a.id } }
                 for (acc in targets) {
                     val fresh = store.data.value.groups.firstOrNull { it.id == groupId } ?: break
+                    // Several screens can ask at once; for automatic refreshes reuse any reading < 20s old.
+                    val justFetched = fresh.accounts.firstOrNull { it.id == acc.id }?.usage?.fetchedAt ?: 0L
+                    if (!force && System.currentTimeMillis() - justFetched < 20_000L) {
+                        _usageBusy.update { it - acc.id }
+                        continue
+                    }
                     val client = UsageClient(tracker?.network, fresh.pins[fresh.usageUrl])
                     when (val r = client.fetch(fresh.usageUrl, acc.username, acc.password)) {
                         is UsageResult.Ok -> {
-                            store.updateAccount(groupId, acc.id) { it.copy(usage = r.info) }
+                            val hadExhausted = fresh.accounts.firstOrNull { it.id == acc.id }?.exhaustedMonth != null
+                            val hasQuotaNow = r.info.remainingMb == null || r.info.remainingMb > 0.0
+                            store.updateAccount(groupId, acc.id) { current ->
+                                if (hadExhausted && hasQuotaNow) {
+                                    current.copy(usage = r.info, exhaustedMonth = null, exhaustedAt = 0L)
+                                } else {
+                                    current.copy(usage = r.info)
+                                }
+                            }
                             _usageErrors.update { it - acc.id }
                             UniLinkWidget.refresh(ctx)
+                            val clearedNote = if (hadExhausted && hasQuotaNow) " (cleared quota block)" else ""
                             log("Usage for \"${acc.name}\": ${r.info.usedMb.toInt()} MB used" +
-                                (r.info.remainingMb?.let { ", ${it.toInt()} MB left" } ?: ", unlimited"))
+                                (r.info.remainingMb?.let { ", ${it.toInt()} MB left" } ?: ", unlimited") + clearedNote)
+                            if (hadExhausted && hasQuotaNow) wake.trySend(Unit)
                         }
                         is UsageResult.BadCredentials -> {
                             _usageErrors.update { it + (acc.id to r.message) }
@@ -273,7 +390,7 @@ class Engine(private val ctx: Context, private val store: Store) {
         store.updateGroup(p.groupId) { it.copy(pins = it.pins + (p.url to p.fingerprint)) }
         _usageCert.value = null
         log("Certificate approved for ${p.url} (${p.fingerprint.take(11)}…)")
-        refreshUsage(p.groupId)
+        refreshUsage(p.groupId, force = true)
     }
 
     fun dismissUsageCertificate() {
@@ -286,7 +403,14 @@ class Engine(private val ctx: Context, private val store: Store) {
         _stats.update { it.copy(netEvents = it.netEvents + 1) }
         val t = tracker ?: return
         val n = t.network
-        val sig = "${n?.networkHandle}|${n?.let { t.hasIpv4(it) }}|${t.ssid()}|vpn=${t.vpnUp}"
+        val ssid = t.ssid()
+        val vpn = t.vpnUp
+        // Keep header SSID / VPN pill fresh right away.
+        _status.update { cur ->
+            if (cur.currentSsid == ssid && cur.vpnUp == vpn) cur
+            else cur.copy(currentSsid = ssid, vpnUp = vpn)
+        }
+        val sig = "${n?.networkHandle}|${n?.let { t.hasIpv4(it) }}|$ssid|vpn=$vpn"
         if (sig != lastSignature) {
             lastSignature = sig
             failures = 0
@@ -316,6 +440,10 @@ class Engine(private val ctx: Context, private val store: Store) {
 
     private suspend fun step(t: WifiTracker) {
         val now = System.currentTimeMillis()
+        if (switching) {
+            sleep(500)
+            return
+        }
         if (paused) {
             setStatus(Phase.Paused, str(R.string.st_paused), str(R.string.st_paused_d))
             sleep(300_000)
@@ -347,7 +475,7 @@ class Engine(private val ctx: Context, private val store: Store) {
             return
         }
         if (!data.settings.autoSignIn && !userRequested) {
-            setStatus(Phase.WaitingWifi, str(R.string.st_auto_off), str(R.string.st_auto_off_d, group.name), group.name)
+            setStatus(Phase.WaitingWifi, str(R.string.st_auto_off), str(R.string.st_auto_off_d, group.name), group.id, group.name)
             sleep(60_000)
             return
         }
@@ -356,6 +484,7 @@ class Engine(private val ctx: Context, private val store: Store) {
         if (s != null && (s.groupId != group.id || s.netHandle != net.networkHandle)) {
             log("Network changed; session discarded")
             session = null
+            connectedSince = 0L
         }
 
         if (session == null) {
@@ -388,19 +517,20 @@ class Engine(private val ctx: Context, private val store: Store) {
             if (reason != null) log("Session dropped: $reason")
             session = null
         }
+        connectedSince = 0L
     }
 
     // ---------- login ----------
 
     private suspend fun doLogin(g: NetworkGroup, net: Network) {
-        setStatus(Phase.Connecting, str(R.string.st_signing_in), g.name, g.name)
+        setStatus(Phase.Connecting, str(R.string.st_signing_in), g.name, g.id, g.name)
         val t0 = android.os.SystemClock.elapsedRealtime()
         val outcome = opLock.withLock { attemptLogin(g, net) }
         // Timing helps find out why a sign-in feels slow (Wi-Fi settling, portal, retries).
         val took = (android.os.SystemClock.elapsedRealtime() - t0) / 1000.0
         val sinceWifi = (android.os.SystemClock.elapsedRealtime() - wifiDetectedAt) / 1000.0
-        val timing = String.format(java.util.Locale.US, "%.1f s", took) +
-            if (wifiDetectedAt > 0L && sinceWifi < 600) String.format(java.util.Locale.US, ", %.1f s after Wi-Fi detected", sinceWifi) else ""
+        val timing = String.format(Locale.US, "%.1f s", took) +
+            if (wifiDetectedAt > 0L && sinceWifi < 600) String.format(Locale.US, ", %.1f s after Wi-Fi detected", sinceWifi) else ""
         if (paused) {
             // Pause & sign out was pressed while this attempt was running: do not come back online.
             if (outcome is Outcome.LoggedIn && !outcome.adopted) {
@@ -410,10 +540,12 @@ class Engine(private val ctx: Context, private val store: Store) {
             setStatus(Phase.Paused, str(R.string.st_paused), str(R.string.st_paused_d))
             return
         }
+        val t = tracker
         when (val o = outcome) {
             is Outcome.LoggedIn -> {
                 val now = System.currentTimeMillis()
                 session = Session(g.id, o.account.id, o.account.name, o.account.username, o.url, net.networkHandle)
+                if (connectedSince == 0L) connectedSince = now
                 failures = 0
                 retryAt = 0L
                 if (noAccountsNotified) {
@@ -430,6 +562,7 @@ class Engine(private val ctx: Context, private val store: Store) {
                 hintNetworkWorks(net)
             }
             is Outcome.NeedCert -> {
+                connectedSince = 0L
                 retryAt = System.currentTimeMillis() + 60_000
                 log(
                     if (o.prompt.changed) "Certificate for ${o.prompt.url} changed — review required (no password sent)"
@@ -439,11 +572,15 @@ class Engine(private val ctx: Context, private val store: Store) {
                     phase = Phase.NeedCertificate,
                     title = str(R.string.st_review_cert),
                     detail = if (o.prompt.changed) str(R.string.st_cert_changed_d) else str(R.string.st_cert_new_d),
+                    groupId = g.id,
                     groupName = g.name,
+                    currentSsid = t?.ssid(),
+                    vpnUp = t?.vpnUp == true,
                     pendingCert = o.prompt,
                 )
             }
             Outcome.NoAccounts -> {
+                connectedSince = 0L
                 val now = System.currentTimeMillis()
                 if (g.accounts.isNotEmpty() && !noAccountsNotified && store.data.value.settings.notifyProblems) {
                     noAccountsNotified = true
@@ -453,42 +590,55 @@ class Engine(private val ctx: Context, private val store: Store) {
                     phase = Phase.AccountNeeded,
                     title = str(R.string.st_account_needed),
                     detail = str(R.string.st_account_needed_d, g.name),
+                    groupId = g.id,
                     groupName = g.name,
                     nextCheck = now + 60_000,
+                    currentSsid = t?.ssid(),
+                    vpnUp = t?.vpnUp == true,
                 )
                 retryAt = now + 60_000
             }
             is Outcome.Problem -> {
+                connectedSince = 0L
                 retryAt = System.currentTimeMillis() + 60_000
                 _status.value = EngineStatus(
                     phase = Phase.AccountNeeded,
                     title = o.title,
                     detail = o.detail,
+                    groupId = g.id,
                     groupName = g.name,
                     nextCheck = retryAt,
+                    currentSsid = t?.ssid(),
+                    vpnUp = t?.vpnUp == true,
                 )
             }
             is Outcome.Retry -> {
+                connectedSince = 0L
                 failures++
                 val now = System.currentTimeMillis()
+                val vpnBlocked = o.reason == PortalClient.VPN_BLOCKED
                 var seconds = maxOf(o.minSeconds, backoffSeconds(failures))
                 // Right after joining the Wi-Fi the portal often needs a few seconds before it answers:
                 // retry quickly for the first two minutes instead of backing off.
-                val sinceWifi = (android.os.SystemClock.elapsedRealtime() - wifiDetectedAt) / 1000
-                if (wifiDetectedAt > 0L && sinceWifi < 120 && o.reason != PortalClient.VPN_BLOCKED) {
+                val sinceWifiSec = (android.os.SystemClock.elapsedRealtime() - wifiDetectedAt) / 1000
+                if (wifiDetectedAt > 0L && sinceWifiSec < 120 && !vpnBlocked) {
                     val early = intArrayOf(3, 5, 8, 12, 20, 30)
                     seconds = maxOf(o.minSeconds, minOf(seconds, early[(failures - 1).coerceIn(0, early.lastIndex)]))
                 }
                 // A VPN that blocks Wi-Fi access can change at any moment; keep checking often.
-                if (o.reason == PortalClient.VPN_BLOCKED) seconds = minOf(seconds, 60)
+                if (vpnBlocked) seconds = minOf(seconds, 60)
                 retryAt = now + seconds * 1000L
                 log("Retry in ${seconds}s: ${o.reason} (attempt took $timing)")
                 _status.value = EngineStatus(
                     phase = Phase.WaitingRetry,
                     title = str(R.string.st_wait_retry),
                     detail = o.reason,
+                    groupId = g.id,
                     groupName = g.name,
                     nextCheck = retryAt,
+                    currentSsid = t?.ssid(),
+                    vpnUp = t?.vpnUp == true,
+                    vpnBlocked = vpnBlocked,
                 )
             }
         }
@@ -598,7 +748,11 @@ class Engine(private val ctx: Context, private val store: Store) {
     private suspend fun doKeepalive(g: NetworkGroup, net: Network) {
         val s = session ?: return
         val client = PortalClient(net, g.pins[s.url])
-        val r = opLock.withLock { client.keepalive(s.url, s.username, g.quotaPhrases) }
+        val r = opLock.withLock {
+            if (paused || session !== s) return@withLock null
+            client.keepalive(s.url, s.username, g.quotaPhrases)
+        } ?: return
+        if (paused || session !== s) return
         noteReplyShape("keepalive", client)
         val now = System.currentTimeMillis()
         // A keepalive that runs much later than scheduled means the CPU or radio was asleep.
@@ -607,9 +761,11 @@ class Engine(private val ctx: Context, private val store: Store) {
             log("Keepalive ran ${lateSec}s late (the phone was probably asleep)")
             _stats.update { it.copy(late = it.late + 1, maxLateSec = maxOf(it.maxLateSec, lateSec)) }
         }
+        val t = tracker
         when (r) {
             is PortalResult.Success -> {
                 _stats.update { it.copy(ok = it.ok + 1) }
+                recordResult(true)
                 failures = 0
                 lastKeepalive = now
                 nextKeepalive = now + intervalMs(g)
@@ -619,33 +775,41 @@ class Engine(private val ctx: Context, private val store: Store) {
                 g.accounts.firstOrNull { it.id == s.accountId }?.let { markExhausted(g, it) }
                 log("\"${s.accountName}\": data allowance used up — switching account")
                 session = null
+                connectedSince = 0L
                 retryAt = now + 3_000
             }
             is PortalResult.CertReview -> {
                 session = null
+                connectedSince = 0L
                 retryAt = now + 60_000
                 log("Certificate changed during keepalive — review required")
                 _status.value = EngineStatus(
                     phase = Phase.NeedCertificate,
                     title = str(R.string.st_review_cert),
                     detail = str(R.string.st_cert_changed_d),
+                    groupId = g.id,
                     groupName = g.name,
+                    currentSsid = t?.ssid(),
+                    vpnUp = t?.vpnUp == true,
                     pendingCert = CertPrompt(g.id, g.name, s.url, r.fingerprint, r.subject, r.changed),
                 )
             }
             is PortalResult.Rejected, is PortalResult.BadCredentials -> {
                 log("Session is no longer live — signing in again")
                 session = null
+                connectedSince = 0L
                 retryAt = 0L
             }
             is PortalResult.Failure -> {
                 _stats.update { it.copy(failed = it.failed + 1) }
+                recordResult(false)
                 failures++
                 val wait = minOf(backoffSeconds(failures) * 1000L, intervalMs(g))
                 nextKeepalive = now + wait
                 log("Keepalive failed (#$failures): ${r.reason}")
                 if (failures >= 5) {
                     session = null
+                    connectedSince = 0L
                     retryAt = 0L
                     log("Too many keepalive failures — signing in again")
                 } else {
@@ -653,11 +817,16 @@ class Engine(private val ctx: Context, private val store: Store) {
                         phase = Phase.WaitingRetry,
                         title = str(R.string.st_wait_retry),
                         detail = r.reason,
+                        groupId = g.id,
                         groupName = g.name,
                         accountId = s.accountId,
                         accountName = s.accountName,
                         lastKeepalive = lastKeepalive,
                         nextCheck = nextKeepalive,
+                        connectedSince = connectedSince,
+                        currentSsid = t?.ssid(),
+                        vpnUp = t?.vpnUp == true,
+                        vpnBlocked = r.reason == PortalClient.VPN_BLOCKED,
                     )
                 }
             }
@@ -666,7 +835,7 @@ class Engine(private val ctx: Context, private val store: Store) {
 
     // ---------- helpers ----------
 
-    private val shapesLogged = mutableSetOf<String>()
+    private val shapesLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Logs each distinct set of reply element names once (names only, never values). */
     private fun noteReplyShape(kind: String, c: PortalClient) {
@@ -712,28 +881,47 @@ class Engine(private val ctx: Context, private val store: Store) {
 
     private fun setConnected(g: NetworkGroup) {
         val s = session ?: return
+        val t = tracker
         _status.value = EngineStatus(
             phase = Phase.Connected,
             title = str(R.string.st_connected),
             detail = str(R.string.st_connected_d, s.accountName, g.name),
+            groupId = g.id,
             groupName = g.name,
             accountId = s.accountId,
             accountName = s.accountName,
             lastKeepalive = lastKeepalive,
             nextCheck = nextKeepalive,
+            connectedSince = connectedSince,
+            currentSsid = t?.ssid(),
+            vpnUp = t?.vpnUp == true,
         )
     }
 
-    private fun setStatus(phase: Phase, title: String, detail: String, group: String? = null) {
+    private fun setStatus(phase: Phase, title: String, detail: String, groupId: String? = null, group: String? = null) {
+        val t = tracker
+        val ssid = t?.ssid()
+        val vpn = t?.vpnUp == true
         val cur = _status.value
-        if (cur.phase == phase && cur.title == title && cur.detail == detail && cur.groupName == group) return
-        _status.value = EngineStatus(phase = phase, title = title, detail = detail, groupName = group)
+        if (cur.phase == phase && cur.title == title && cur.detail == detail &&
+            cur.groupId == groupId && cur.groupName == group &&
+            cur.currentSsid == ssid && cur.vpnUp == vpn
+        ) return
+        _status.value = EngineStatus(
+            phase = phase,
+            title = title,
+            detail = detail,
+            groupId = groupId,
+            groupName = group,
+            currentSsid = ssid,
+            vpnUp = vpn,
+        )
     }
 
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
 
     fun log(message: String) {
-        val line = "${timeFmt.format(Date())}  $message"
+        val line = "${LocalTime.now().format(timeFmt)}  $message"
         _log.update { (it + line).takeLast(300) }
     }
 
