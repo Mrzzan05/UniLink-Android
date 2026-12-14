@@ -56,7 +56,11 @@ class WifiTracker(context: Context, private val onEvent: () -> Unit) {
     }
 
     private fun handleAvailable(n: Network) {
-        network = n
+        if (network != n) {
+            // Clear any SSID remembered from a previous Wi-Fi network during roaming.
+            callbackSsid = null
+            network = n
+        }
         onEvent()
     }
 
@@ -69,10 +73,15 @@ class WifiTracker(context: Context, private val onEvent: () -> Unit) {
     }
 
     private fun handleCaps(n: Network, caps: NetworkCapabilities) {
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) network = n
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            if (network != n) callbackSsid = null
+            network = n
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             val info = caps.transportInfo as? WifiInfo
-            cleanSsid(info?.ssid)?.let { callbackSsid = it }
+            if (info != null) {
+                callbackSsid = cleanSsid(info.ssid)
+            }
         }
         onEvent()
     }
@@ -92,6 +101,7 @@ class WifiTracker(context: Context, private val onEvent: () -> Unit) {
         override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = onEvent()
     }
 
+    @Synchronized
     fun start() {
         if (registered) return
         // No INTERNET capability is required, so a captive-portal network without validated
@@ -113,6 +123,7 @@ class WifiTracker(context: Context, private val onEvent: () -> Unit) {
         registered = true
     }
 
+    @Synchronized
     fun stop() {
         if (!registered) return
         callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
@@ -123,6 +134,17 @@ class WifiTracker(context: Context, private val onEvent: () -> Unit) {
         registered = false
         network = null
         callbackSsid = null
+    }
+
+    /**
+     * Re-registers the Wi-Fi callback so Android 12+ immediately delivers [WifiInfo.getSsid] after
+     * location permission is granted at runtime.
+     */
+    @Synchronized
+    fun restart() {
+        if (!registered) return
+        stop()
+        start()
     }
 
     fun hasIpv4(n: Network): Boolean =

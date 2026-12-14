@@ -16,7 +16,7 @@
         android:name=".UniLinkApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="UniLink"
         android:supportsRtl="true"
         android:theme="@style/Theme.UniLink"

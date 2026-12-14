@@ -1,16 +1,7 @@
 package ir.unilink.android.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,24 +9,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,29 +30,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.unilink.android.Account
 import ir.unilink.android.KeepAliveService
+import ir.unilink.android.NetworkGroup
+import ir.unilink.android.Phase
 import ir.unilink.android.R
 import ir.unilink.android.UniLinkApp
 import ir.unilink.android.formatMb
+import ir.unilink.android.isExhaustedNow
 
 /**
- * Quick account switcher, opened by holding the Accounts tab (like switching accounts in Telegram or Instagram).
- * It grows out of the tab bar; tapping an account signs out of the current one and signs in with it.
+ * Noir quick account switcher bottom sheet (accessible from the Active Account hero card on
+ * Connection AND by holding the Accounts tab in the dock).
+ *
+ * Fixes:
+ * - Uses [ir.unilink.android.UsageInfo.remainingFraction] so the bar correctly shrinks as data is used.
+ * - Checks [Account.isExhaustedNow] so quota-blocked accounts are properly dimmed even without a fresh usage check.
  */
 @Composable
-fun AccountSwitcher(
+fun AccountSwitcherSheet(
     app: UniLinkApp,
-    visible: Boolean,
-    bottomPad: Dp,
     onDismiss: () -> Unit,
     onSwitched: () -> Unit,
     onManage: () -> Unit,
@@ -74,73 +63,64 @@ fun AccountSwitcher(
     val data by app.store.data.collectAsState()
     val status by app.engine.status.collectAsState()
     val ctx = LocalContext.current
-    val tick = rememberTick()
-    BackHandler(enabled = visible) { onDismiss() }
+    val h = rememberNoirHaptics()
+    val c = Noir.colors
+    val now = System.currentTimeMillis()
 
-    AnimatedVisibility(visible, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
-        )
-    }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        val origin = TransformOrigin(0.3f, 1f)
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(140)) +
-                scaleIn(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.78f, transformOrigin = origin) +
-                slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it / 6 },
-            exit = fadeOut(tween(110)) + scaleOut(tween(140), targetScale = 0.88f, transformOrigin = origin),
+    NoirBottomSheet(onDismiss = onDismiss) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            GlassSurface(
-                Modifier.padding(horizontal = 12.dp).padding(bottom = bottomPad).widthIn(max = 520.dp).fillMaxWidth(),
-                strong = true,
-                shape = RoundedCornerShape(28.dp),
-                liquid = true,
+            Text(stringResource(R.string.sw_title), style = NoirType.title(20.sp), color = c.text)
+            NoirSecondaryButton(
+                text = stringResource(R.string.sw_manage),
+                onClick = onManage,
+                height = 36.dp,
+            )
+        }
+
+        val groups = data.groups.filter { it.accounts.isNotEmpty() }
+        if (groups.isEmpty()) {
+            Text(
+                stringResource(R.string.sw_empty),
+                style = NoirType.body(14.sp),
+                color = c.text2,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        stringResource(R.string.sw_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    )
-                    val groups = data.groups.filter { it.accounts.isNotEmpty() }
-                    if (groups.isEmpty()) {
-                        Text(
-                            stringResource(R.string.sw_empty),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                groups.forEach { g ->
+                    if (groups.size > 1) {
+                        SectionEyebrow(g.name)
                     }
-                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                        groups.forEach { g ->
-                            if (groups.size > 1) {
-                                Text(
-                                    g.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                                )
-                            }
-                            g.accounts.forEach { acc ->
-                                val inUse = status.accountId == acc.id
-                                val note = unusableNote(acc)
-                                SwitchRow(acc, inUse, note) {
-                                    tick()
-                                    if (!inUse && note == null) {
-                                        KeepAliveService.start(ctx)
-                                        app.engine.useAccount(g.id, acc.id)
-                                        onSwitched()
-                                    } else {
-                                        onDismiss()
-                                    }
+                    g.accounts.forEach { acc ->
+                        val inUse = status.phase == Phase.Connected && status.accountId == acc.id
+                        val note = unusableNote(acc, g, now)
+                        SwitchAccountRow(
+                            acc = acc,
+                            inUse = inUse,
+                            note = note,
+                            onClick = {
+                                if (!inUse && note == null) {
+                                    h.confirm()
+                                    KeepAliveService.start(ctx)
+                                    app.engine.useAccount(g.id, acc.id)
+                                    if (!wifiRadioOn(ctx)) openWifiPanel(ctx)
+                                    onSwitched()
+                                } else {
+                                    h.tick()
+                                    onDismiss()
                                 }
-                            }
-                        }
-                    }
-                    TextButton(onClick = onManage, modifier = Modifier.padding(horizontal = 12.dp)) {
-                        Text(stringResource(R.string.sw_manage))
+                            },
+                        )
                     }
                 }
             }
@@ -149,55 +129,77 @@ fun AccountSwitcher(
 }
 
 @Composable
-private fun unusableNote(a: Account): String? = when {
+private fun unusableNote(a: Account, g: NetworkGroup, now: Long): String? = when {
     !a.enabled -> stringResource(R.string.sw_disabled)
     a.passwordRejected -> stringResource(R.string.sw_rejected)
+    a.isExhaustedNow(g, now) -> stringResource(R.string.tag_quota_used)
     a.usage?.remainingMb?.let { it <= 0.0 } == true -> stringResource(R.string.sw_no_data)
     else -> null
 }
 
 @Composable
-private fun SwitchRow(acc: Account, inUse: Boolean, note: String?, onClick: () -> Unit) {
+private fun SwitchAccountRow(acc: Account, inUse: Boolean, note: String?, onClick: () -> Unit) {
+    val c = Noir.colors
     val usage = acc.usage
-    val bar = usage?.fraction
+    val leftShare = usage?.remainingFraction
     val barColor = when {
-        bar == null -> MaterialTheme.colorScheme.primary
-        bar < 0.7f -> StatusGreen
-        bar < 0.9f -> StatusAmber
-        else -> StatusRed
+        leftShare == null -> c.accent
+        leftShare > 0.30f -> c.good
+        leftShare > 0.10f -> c.warn
+        else -> c.bad
     }
+    val src = remember { MutableInteractionSource() }
+
     Row(
-        Modifier.fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-            .alpha(if (note != null) 0.5f else 1f),
+        Modifier
+            .fillMaxWidth()
+            .pressScale(src, 0.98f)
+            .clip(NoirSmallShape)
+            .background(if (inUse) c.raised2 else c.raised)
+            .border(1.dp, if (inUse) c.accent.copy(alpha = 0.55f) else c.line, NoirSmallShape)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(14.dp)
+            .alpha(if (note != null) 0.52f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = if (inUse) 0.35f else 0.18f)),
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (inUse) c.accent.copy(alpha = 0.18f) else c.raised3)
+                .border(1.dp, if (inUse) c.accent else c.line2, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(acc.name.trim().take(2).uppercase(), fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+            Text(
+                acc.name.trim().take(2).uppercase().ifEmpty { "?" },
+                style = NoirType.mono(13.sp, FontWeight.Bold),
+                color = if (inUse) c.accent else c.text,
+            )
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = NoirType.label(14.sp, FontWeight.Bold), color = c.text)
             val sub = note ?: when {
                 usage == null -> stringResource(R.string.sw_no_usage)
                 usage.allottedMb != null && usage.remainingMb != null ->
                     stringResource(R.string.usage_left, formatMb(usage.remainingMb), formatMb(usage.allottedMb))
                 else -> stringResource(R.string.usage_unlimited, formatMb(usage.usedMb))
             }
-            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (bar != null) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
-                    Box(Modifier.fillMaxWidth(bar).height(4.dp).clip(RoundedCornerShape(2.dp)).background(barColor))
+            Text(sub, style = NoirType.caption(12.sp), color = if (note != null) c.warn else c.text2)
+            if (leftShare != null) {
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(NoirPillShape).background(c.raised3)) {
+                    Box(Modifier.fillMaxWidth(leftShare).height(5.dp).clip(NoirPillShape).background(barColor))
                 }
             }
         }
         if (inUse) {
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Default.Check, contentDescription = null, tint = StatusGreen, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier.size(26.dp).clip(CircleShape).background(c.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = c.onAccent, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }

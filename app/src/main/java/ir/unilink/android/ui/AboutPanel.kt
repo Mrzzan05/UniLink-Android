@@ -10,12 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ir.unilink.android.BuildConfig
 import ir.unilink.android.R
 import ir.unilink.android.UpdateCheck
@@ -44,21 +40,25 @@ private sealed interface UpdateUi {
     data class Done(val result: UpdateCheck.Result) : UpdateUi
 }
 
-/** Version, author, a link to the GitHub project, and a manual "Check for update" button. */
+/** Noir About card: version, author, GitHub link, and manual GitHub update checker. */
 @Composable
 fun AboutPanel() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tick = rememberTick()
+    val c = Noir.colors
     var ui by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
 
-    Panel {
-        Text(stringResource(R.string.set_about_title), style = MaterialTheme.typography.titleMedium)
+    NoirCard {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stringResource(R.string.set_about_title), style = NoirType.section(15.sp), color = c.text)
+            Tag("v${BuildConfig.VERSION_NAME}", c.accent)
+        }
         Text(
             stringResource(R.string.set_about_text, BuildConfig.VERSION_NAME),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = NoirType.body(13.sp),
+            color = c.text2,
         )
-        InfoRow(stringResource(R.string.about_author), UpdateCheck.OWNER)
+        InfoRow(stringResource(R.string.about_author), UpdateCheck.OWNER, mono = true)
 
         AnimatedContent(
             targetState = ui,
@@ -66,52 +66,51 @@ fun AboutPanel() {
             label = "updateStatus",
         ) { state ->
             val (text, color) = when (state) {
-                UpdateUi.Idle -> "" to MaterialTheme.colorScheme.onSurfaceVariant
-                UpdateUi.Checking -> stringResource(R.string.upd_checking) to MaterialTheme.colorScheme.onSurfaceVariant
+                UpdateUi.Idle -> "" to c.text2
+                UpdateUi.Checking -> stringResource(R.string.upd_checking) to c.text2
                 is UpdateUi.Done -> when (val r = state.result) {
-                    is UpdateCheck.Result.UpToDate -> stringResource(R.string.upd_up_to_date, r.current) to StatusGreen
-                    is UpdateCheck.Result.Available -> stringResource(R.string.upd_available, r.latest) to AccentBlue
-                    is UpdateCheck.Result.Failed -> stringResource(R.string.upd_failed, r.reason) to StatusAmber
+                    is UpdateCheck.Result.UpToDate -> stringResource(R.string.upd_up_to_date, r.current) to c.good
+                    is UpdateCheck.Result.Available -> stringResource(R.string.upd_available, r.latest) to c.accent
+                    is UpdateCheck.Result.Failed -> stringResource(R.string.upd_failed, r.reason) to c.warn
                 }
             }
-            if (text.isNotEmpty()) Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
+            if (text.isNotEmpty()) Text(text, color = color, style = NoirType.label(13.sp))
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val available = (ui as? UpdateUi.Done)?.result as? UpdateCheck.Result.Available
             if (available != null) {
-                Button(
-                    onClick = { tick(); openUrl(ctx, available.url) },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(22.dp),
-                ) { Text(stringResource(R.string.upd_download)) }
+                NoirPrimaryButton(
+                    text = stringResource(R.string.upd_download),
+                    onClick = { openUrl(ctx, available.url) },
+                    accent = true,
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
             } else {
-                Button(
+                NoirPrimaryButton(
+                    text = stringResource(R.string.upd_check),
+                    enabled = ui != UpdateUi.Checking,
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
                     onClick = {
-                        tick()
                         if (ui != UpdateUi.Checking) {
                             ui = UpdateUi.Checking
                             scope.launch { ui = UpdateUi.Done(UpdateCheck.check(BuildConfig.VERSION_NAME)) }
                         }
                     },
-                    enabled = ui != UpdateUi.Checking,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(22.dp),
-                ) { Text(stringResource(R.string.upd_check)) }
+                )
             }
-            OutlinedButton(
-                onClick = { tick(); openUrl(ctx, UpdateCheck.REPO_URL) },
-                modifier = Modifier.weight(1f).height(44.dp),
-                shape = RoundedCornerShape(22.dp),
-            ) { Text(stringResource(R.string.about_github)) }
+            NoirSecondaryButton(
+                text = stringResource(R.string.about_github),
+                onClick = { openUrl(ctx, UpdateCheck.REPO_URL) },
+                modifier = Modifier.weight(1f),
+                height = 42.dp,
+            )
         }
-        Text(
-            stringResource(R.string.upd_privacy),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(stringResource(R.string.upd_privacy), style = NoirType.caption(11.sp), color = c.text3)
     }
 }

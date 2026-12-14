@@ -24,6 +24,14 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
+/**
+ * Single shared OkHttpClient so every derived client shares one Dispatcher and thread pool instead
+ * of allocating a fresh ThreadPoolExecutor on every keepalive or usage check.
+ */
+internal object SharedHttp {
+    val baseClient: OkHttpClient by lazy { OkHttpClient() }
+}
+
 internal class Capture {
     @Volatile var fingerprint: String? = null
     @Volatile var subject: String? = null
@@ -82,7 +90,7 @@ class PortalClient(
                 return v4
             }
         }
-        val builder = OkHttpClient.Builder()
+        val builder = SharedHttp.baseClient.newBuilder()
         if (bound) builder.socketFactory(network.socketFactory).dns(dns)
         return builder
             .proxy(Proxy.NO_PROXY)

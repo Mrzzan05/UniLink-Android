@@ -3,13 +3,12 @@ package ir.unilink.android.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,64 +16,64 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import java.util.Locale
 
-/** "00:12:07" style duration. */
+/** "00:12:07" monospace duration format. */
 fun formatDuration(totalSec: Long): String {
     val s = totalSec.coerceAtLeast(0)
-    return "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
+    return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
 }
 
 /**
- * How long the connection has been up while this screen has been watching. Resets when the connection drops.
- * Returns null while not connected.
+ * True live connection uptime anchored to [connectedSince] from [ir.unilink.android.EngineStatus].
+ * Survives app closes, rotations, and theme/language changes without ever resetting to 00:00:00.
  */
 @Composable
-fun rememberUptime(connected: Boolean): String? {
-    var since by remember { mutableLongStateOf(0L) }
+fun rememberConnectedUptime(connected: Boolean, connectedSince: Long): String? {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(connected) {
-        if (connected) {
-            if (since == 0L) since = System.currentTimeMillis()
-            while (true) { now = System.currentTimeMillis(); delay(1000) }
-        } else {
-            since = 0L
+    LaunchedEffect(connected, connectedSince) {
+        if (connected && connectedSince > 0L) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1_000L)
+            }
         }
     }
-    return if (connected && since != 0L) formatDuration((now - since) / 1000) else null
+    return if (connected && connectedSince > 0L) {
+        formatDuration(((now - connectedSince) / 1000L).coerceAtLeast(0L))
+    } else null
 }
 
-/** Dots joined by a line: green when the keepalive worked, red when it failed. Newest on the right. */
+/** Live countdown string like "02:14" until [targetEpochMs], or "—" if unset/past. */
 @Composable
-fun KeepaliveChart(history: List<Boolean>, modifier: Modifier = Modifier) {
-    val ok = StatusGreen
-    val bad = StatusRed
-    val line = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    Canvas(modifier.fillMaxWidth().height(36.dp)) {
-        if (history.isEmpty()) {
-            drawLine(line, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(), StrokeCap.Round)
-            return@Canvas
-        }
-        val n = history.size
-        val step = if (n > 1) size.width / (n - 1) else 0f
-        fun y(v: Boolean) = if (v) size.height * 0.25f else size.height * 0.8f
-        for (i in 1 until n) {
-            drawLine(line, Offset((i - 1) * step, y(history[i - 1])), Offset(i * step, y(history[i])), 2.dp.toPx(), StrokeCap.Round)
-        }
-        history.forEachIndexed { i, v ->
-            drawCircle(if (v) ok else bad, 3.dp.toPx(), Offset(if (n > 1) i * step else size.width / 2, y(v)))
+fun rememberCountdown(targetEpochMs: Long): String {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(targetEpochMs) {
+        if (targetEpochMs > 0L) {
+            while (System.currentTimeMillis() < targetEpochMs + 1_000L) {
+                now = System.currentTimeMillis()
+                delay(1_000L)
+            }
         }
     }
+    if (targetEpochMs <= 0L) return "—"
+    val leftSec = ((targetEpochMs - now) / 1000L).coerceAtLeast(0L)
+    return String.format(Locale.US, "%02d:%02d", leftSec / 60, leftSec % 60)
 }
 
-/** Running totals of OK or failed results, drawn as a filled line along the bottom of a tile. */
+/** Minimalist Noir cumulative area sparkline along the bottom of a telemetry tile. */
 @Composable
 fun AreaSpark(history: List<Boolean>, ok: Boolean, color: Color, modifier: Modifier = Modifier) {
     val series = remember(history, ok) {
@@ -83,50 +82,68 @@ fun AreaSpark(history: List<Boolean>, ok: Boolean, color: Color, modifier: Modif
     }
     Canvas(modifier) {
         val h = size.height
-        val base = h - 2.dp.toPx()
+        val base = h - 1.dp.toPx()
         val top = 4.dp.toPx()
-        val line = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+        val stroke = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round)
         val peak = (series.maxOrNull() ?: 0f).coerceAtLeast(1f)
-        val pts = if (series.size < 2) listOf(Offset(0f, base), Offset(size.width, base)) else series.mapIndexed { i, v ->
-            Offset(size.width * i / (series.size - 1), base - (base - top) * (v / peak))
+        val pts = if (series.size < 2) {
+            listOf(Offset(0f, base), Offset(size.width, base))
+        } else {
+            series.mapIndexed { i, v ->
+                Offset(size.width * i / (series.size - 1), base - (base - top) * (v / peak))
+            }
         }
-        val area = androidx.compose.ui.graphics.Path().apply {
+        val area = Path().apply {
             moveTo(pts.first().x, base)
             pts.forEach { lineTo(it.x, it.y) }
             lineTo(pts.last().x, base)
             close()
         }
-        drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), Color.Transparent)))
-        val path = androidx.compose.ui.graphics.Path().apply {
+        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.26f), Color.Transparent)))
+        val line = Path().apply {
             moveTo(pts.first().x, pts.first().y)
             pts.drop(1).forEach { lineTo(it.x, it.y) }
         }
-        drawPath(path, color, style = line)
+        drawPath(line, color, style = stroke)
     }
 }
 
-/** Two tiles in the style of a speedometer: label, big number, and a growing line underneath. */
+/** Crisp two-column Noir telemetry tiles for keepalive health. */
 @Composable
-fun StatCards(okCount: Int, failedCount: Int, history: List<Boolean>, okLabel: String, failedLabel: String, modifier: Modifier = Modifier) {
-    val green = StatusGreen
-    val red = StatusRed
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassSurface(Modifier.weight(1f)) {
-            Box(Modifier.fillMaxWidth().height(116.dp)) {
+fun StatCards(
+    okCount: Int,
+    failedCount: Int,
+    history: List<Boolean>,
+    okLabel: String,
+    failedLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = Noir.colors
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        NoirCard(Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+            Box(Modifier.fillMaxWidth().height(98.dp)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(okLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(okCount.toString(), color = green, fontSize = 30.sp)
+                    Text(NoirType.caps(okLabel), style = NoirType.eyebrow(10.sp), color = c.text3)
+                    Text(
+                        okCount.toString(),
+                        style = NoirType.mono(26.sp, FontWeight.Bold),
+                        color = if (okCount > 0) c.good else c.text,
+                    )
                 }
-                AreaSpark(history, true, green, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp))
+                AreaSpark(history, true, c.good, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp))
             }
         }
-        GlassSurface(Modifier.weight(1f)) {
-            Box(Modifier.fillMaxWidth().height(116.dp)) {
+        NoirCard(Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+            Box(Modifier.fillMaxWidth().height(98.dp)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(failedLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(failedCount.toString(), color = if (failedCount > 0) red else MaterialTheme.colorScheme.onSurface, fontSize = 30.sp)
+                    Text(NoirType.caps(failedLabel), style = NoirType.eyebrow(10.sp), color = c.text3)
+                    Text(
+                        failedCount.toString(),
+                        style = NoirType.mono(26.sp, FontWeight.Bold),
+                        color = if (failedCount > 0) c.bad else c.text,
+                    )
                 }
-                AreaSpark(history, false, red, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp))
+                AreaSpark(history, false, c.bad, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp))
             }
         }
     }

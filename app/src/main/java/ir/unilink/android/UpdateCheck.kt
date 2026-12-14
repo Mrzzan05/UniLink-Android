@@ -24,7 +24,7 @@ object UpdateCheck {
     }
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        SharedHttp.baseClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
